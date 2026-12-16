@@ -12,7 +12,8 @@ Use the zero-install, 100% client-side browser studio to inspect, pre-calibrate 
 
 - Everything stays inside your browser tab (no uploads, zero external dependencies).
 - The compiled `gr26p-bridge.dex` is bundled into the GitHub Pages artifact by `.github/workflows/build.yml` and fetched same-origin.
-- Note: GitHub's `github-pages` environment currently restricts deployment to `main`; merge the active branch PR to `main` (or add the branch to the `github-pages` environment deployment policy) to publish updates live.
+- Also includes **`web/play/`** (`/GR26P/play/`): an **original** zero-dependency 3D WebGL two-floor house-escape game built from scratch with official Granny PC controls (`WASD`, mouse Pointer Lock, `E`, `Space`, `F`, `C`, `R`, `L`, `M`, `Esc`), lantern lighting, bear traps, creaky boards, safe/lock puzzle progression, procedural Web Audio SFX, and Day 1–5 AI. It is clearly labeled as an original WebGL build, **not** Candy's compiled Game Jolt APK/EXE.
+- Note: GitHub's `github-pages` environment currently restricts deployment to `main`; merge the PR from `arena/a3229cba-gr26p` to `main` (or add the branch to the `github-pages` environment deployment policy) to publish updates live.
 
 
 ## Architecture

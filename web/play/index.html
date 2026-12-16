@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GR26P Web House — Browser Edition (Original WebGL)</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+
+  <div id="vignette" class="vignette"></div>
+  <div id="blood" class="blood"></div>
+
+  <!-- Minimal In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="pill" id="hud-day">DAY 1 / 5</div>
+      <div class="locks" id="hud-locks"></div>
+      <div class="row">
+        <span class="pill small" id="hud-lantern">L Lantern: ON</span>
+        <span class="pill small" id="hud-crouch">C Stand</span>
+        <span class="pill small" id="hud-mic">M Mic: OFF</span>
+      </div>
+    </div>
+
+    <div class="crosshair" id="crosshair"></div>
+    <div id="prompt" class="prompt hidden"></div>
+    <div id="toast" class="toast hidden"></div>
+
+    <div class="hud-bottom">
+      <div class="pill held" id="hud-held">Hands: Empty</div>
+      <div class="pill small dim" id="hud-hint">Esc Pause &middot; F3 Hide HUD</div>
+    </div>
+  </div>
+
+  <!-- Title Overlay -->
+  <div id="overlay-title" class="overlay">
+    <div class="panel">
+      <div class="honesty-badge">
+        Original zero-dependency WebGL house-escape build (GR26P) &mdash; NOT Candy&rsquo;s compiled Game Jolt APK/EXE binary
+      </div>
+      <h1>GR26P Web House</h1>
+      <p class="lead">Two-floor horror escape playable straight in your Chromebook browser with the full Granny PC control layout.</p>
+      <div class="controls-grid">
+        <div><kbd>WASD</kbd> / Arrows &mdash; Move</div>
+        <div><kbd>Mouse</kbd> &mdash; Look (click or <kbd>Tab</kbd>)</div>
+        <div><kbd>E</kbd> &mdash; Pick up / Open door</div>
+        <div><kbd>Space</kbd> &mdash; Drop item (lures her!)</div>
+        <div><kbd>F</kbd> &mdash; Use tool / Disarm trap</div>
+        <div><kbd>C</kbd> / <kbd>Ctrl</kbd> &mdash; Crouch silently</div>
+        <div><kbd>R</kbd> &mdash; Hide under bed / closet</div>
+        <div><kbd>L</kbd> &mdash; Lantern toggle</div>
+        <div><kbd>M</kbd> &mdash; Real Mic noise alert</div>
+        <div><kbd>Esc</kbd> &mdash; Pause / Unlock mouse</div>
+      </div>
+      <div class="actions">
+        <button id="btn-play" class="btn primary">Play in Browser</button>
+        <a class="btn ghost" href="../">APK Patcher &amp; Calibrator &larr;</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Day Card -->
+  <div id="overlay-day" class="overlay dark hidden">
+    <div class="day-text" id="day-card-title">Day 1</div>
+    <div class="day-sub" id="day-card-sub">Find the Hammer, Pliers, Padlock Key, and Safe Key.</div>
+  </div>
+
+  <!-- Pause Overlay -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="panel compact">
+      <h2>Paused</h2>
+      <p class="lead">Click Resume to lock the cursor and keep playing.</p>
+      <div class="actions">
+        <button id="btn-resume" class="btn primary">Resume</button>
+        <button id="btn-restart-pause" class="btn ghost">Restart</button>
+        <button id="btn-mute" class="btn ghost">Mute Audio: OFF</button>
+        <a class="btn ghost" href="../">Back to Studio</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Escape / Game Over Overlay -->
+  <div id="overlay-end" class="overlay dark hidden">
+    <div class="panel compact">
+      <h2 id="end-title">You Escaped!</h2>
+      <p id="end-sub" class="lead"></p>
+      <div class="actions">
+        <button id="btn-restart-end" class="btn primary">Play Again</button>
+        <a class="btn ghost" href="../">Back to Studio</a>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

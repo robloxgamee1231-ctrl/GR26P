@@ -22,8 +22,9 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Syntax-check and test Web Studio ES modules
         run: |
-          for f in web/app.js web/lib/*.js; do node --check "$f"; done
+          for f in web/app.js web/lib/*.js web/play/*.js; do node --check "$f"; done
           node tests/test_web_lib.mjs
+          node tests/test_web_game.mjs
       - name: Validate default Granny PC keymap preset and scripts
         run: |
           python3 -m gr26p validate-keymap presets/granny_pc_default.json
