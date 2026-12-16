@@ -15,8 +15,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Syntax-check and test Web Studio ES modules
+        run: |
+          for f in web/app.js web/lib/*.js; do node --check "$f"; done
+          node tests/test_web_lib.mjs
       - name: Validate default Granny PC keymap preset and scripts
         run: |
           python3 -m gr26p validate-keymap presets/granny_pc_default.json
@@ -28,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,6 +46,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Locate or install Android platform 34 and build-tools
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -116,6 +128,46 @@ jobs:
           cd android-bridge/build
           sha256sum gr26p-bridge.dex > gr26p-bridge.dex.sha256
           cat gr26p-bridge.dex.sha256
+      - name: Verify browser WebCrypto APK v2 signer with real aapt/zipalign/apksigner
+        run: |
+          AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)"
+          OUT_APK="$RUNNER_TEMP/gr26p-web-signed.apk"
+          node tests/test_web_lib.mjs --dex android-bridge/build/gr26p-bridge.dex --emit-apk "$OUT_APK"
+          if ! TREE="$("$AAPT" dump xmltree "$OUT_APK" AndroidManifest.xml 2>&1)"; then
+            echo "::error::WEB aapt xmltree FAILED: ${TREE}"
+            exit 1
+          fi
+          for needle in "Gr26pInitProvider" "com.candygame2.test.gr26p.init" "0x010104f6" "0x01010545"; do
+            if ! echo "$TREE" | grep -q "$needle"; then
+              echo "::error::WEB aapt xmltree missing ${needle}"
+              exit 1
+            fi
+          done
+          if ! ZA="$("$ZIPALIGN" -c -p 4 "$OUT_APK" 2>&1)"; then
+            echo "::error::WEB zipalign FAILED: ${ZA}"
+            exit 1
+          fi
+          if ! AS="$("$APKSIGNER" verify --verbose --min-sdk-version 24 "$OUT_APK" 2>&1)"; then
+            echo "::error::WEB apksigner FAILED: ${AS}"
+            exit 1
+          fi
+          echo "$AS"
+          echo "::notice::WEB STUDIO WEBCRYPTO APK V2 + REAL AAPT/ZIPALIGN/APKSIGNER PASSED!"
+      - name: Package GitHub Pages bundle (web/ + compiled gr26p-bridge.dex)
+        run: |
+          rm -rf pages-dist
+          mkdir -p pages-dist
+          cp -r web/* pages-dist/
+          cp android-bridge/build/gr26p-bridge.dex pages-dist/gr26p-bridge.dex
+          cp android-bridge/build/gr26p-bridge.dex.sha256 pages-dist/gr26p-bridge.dex.sha256
+          touch pages-dist/.nojekyll
+          ls -lh pages-dist/
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
       - name: Upload gr26p-bridge.dex artifact
         uses: actions/upload-artifact@v4
         with:
@@ -137,3 +189,18 @@ jobs:
               --title "GR26P Android Input Bridge DEX" \
               --notes "Compiled automatically from android-bridge/ (GR26P code only; no third-party game binaries)."
           fi
+
+  deploy-pages:
+    needs: [test-python, build-android-bridge]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GR26P Web Studio to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

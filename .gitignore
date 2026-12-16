@@ -6,6 +6,7 @@ __pycache__/
 *.jks
 *.keystore
 dist/
+pages-dist/
 re_work/
 android-bridge/build/
 .pytest_cache/

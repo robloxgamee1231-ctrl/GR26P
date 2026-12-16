@@ -4,6 +4,17 @@ Toolkit to make the **Granny Remake 2026 Mobile V.1.8.53** APK (from `gamejolt.c
 
 > **Note:** Game Jolt also ships an official **PC V.1.7.7** build, while **Mobile V.1.8.53** is newer (adds Microphone Option and Lantern Mode). Because this repository does not redistribute proprietary game binaries, you supply your own legally downloaded APK file and patch it locally.
 
+## Browser Porting Studio (`web/` — GitHub Pages)
+
+Target URL: **`https://robloxgamee1231-ctrl.github.io/GR26P/`**
+
+Use the zero-install, 100% client-side browser studio to inspect, pre-calibrate controls on a gameplay screenshot, patch, page-align, and WebCrypto APK v2-sign **Mobile V.1.8.53** directly inside Chrome on a Chromebook (no Linux terminal, `git clone`, or `bash` required). It also inspects **PC V.1.7.7** headers via `Blob.slice` and downloads a Wine/Box64 launcher script.
+
+- Everything stays inside your browser tab (no uploads, zero external dependencies).
+- The compiled `gr26p-bridge.dex` is bundled into the GitHub Pages artifact by `.github/workflows/build.yml` and fetched same-origin.
+- Note: GitHub's `github-pages` environment currently restricts deployment to `main`; merge the active branch PR to `main` (or add the branch to the `github-pages` environment deployment policy) to publish updates live.
+
+
 ## Architecture
 
 Instead of relying on fabricated `libil2cpp.so` offsets or fragile `apktool` resource rebuilds, `GR26P` uses:
