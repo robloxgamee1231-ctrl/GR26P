@@ -8,7 +8,7 @@ Toolkit to make the **Granny Remake 2026 Mobile V.1.8.53** APK (from `gamejolt.c
 
 Target URL: **`https://robloxgamee1231-ctrl.github.io/GR26P/`**
 
-Use the zero-install, 100% client-side browser studio to inspect, pre-calibrate controls on a gameplay screenshot, patch, page-align, and WebCrypto APK v2-sign **Mobile V.1.8.53** directly inside Chrome on a Chromebook (no Linux terminal, `git clone`, or `bash` required). It also inspects **PC V.1.7.7** headers via `Blob.slice` and downloads a Wine/Box64 launcher script.
+Use the zero-install, 100% client-side browser studio to inspect, pre-calibrate controls on a gameplay screenshot, patch, page-align, and WebCrypto APK v2-sign **Mobile V.1.8.53** directly inside Chrome on a Chromebook (no Linux terminal, `git clone`, or `bash` required). It also breaks down **PC V.1.7.7** archives via `Blob.slice` (categories, largest files, `boot.config`, `app.info`, `ScriptingAssemblies.json`, `StreamingAssets`, `global-metadata.dat`, Port Plan), exports JSON reports, and downloads the turnkey Chromebook Wine64/Box64 installer (`port_gr26p_pc_v177.sh`).
 
 - Everything stays inside your browser tab (no uploads, zero external dependencies).
 - The compiled `gr26p-bridge.dex` is bundled into the GitHub Pages artifact by `.github/workflows/build.yml` and fetched same-origin.
@@ -125,6 +125,7 @@ For optional direct Unity IL2CPP/Mono hooking once you have the APK, see [`docs/
 - `gr26p game-info [--json]`
 - `gr26p discover [dirs ...] [--json]`
 - `gr26p pc-inspect <pc.zip|dir> [--json]`
+- `gr26p pc-breakdown <pc.zip|dir> [--extract-portable <dir>] [--json]`
 - `gr26p pc-port -o <dir> [--source <pc.zip|dir>] [--extract] [--width 1280] [--height 720]`
 - `gr26p inspect <apk> [--splits ...] [--json]`
 - `gr26p patch <apk> -o <out.apk> [--splits ...] [--bridge-dex <dex>] [--keymap <json> | --include-default-keymap] [--sign] [--dry-run]`

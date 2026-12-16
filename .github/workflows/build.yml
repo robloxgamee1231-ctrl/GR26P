@@ -191,7 +191,7 @@ jobs:
             android-bridge/build/gr26p-bridge.dex
             android-bridge/build/gr26p-bridge.dex.sha256
       - name: Publish gr26p-bridge.dex to prerelease bridge-latest
-        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/a3229cba-gr26p'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/arena/a3229cba-gr26p')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
