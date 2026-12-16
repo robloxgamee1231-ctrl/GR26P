@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gr26p"
+version = "0.1.0"
+description = "Chromebook compatibility patcher and Granny PC-controls input-bridge injector for Unity Android APKs (targeting Granny Remake 2026)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "GR26P contributors" }]
+dependencies = []
+
+[project.scripts]
+gr26p = "gr26p.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gr26p*"]

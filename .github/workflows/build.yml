@@ -1,0 +1,94 @@
+name: Build and Test GR26P
+
+on:
+  push:
+    branches: ["main", "arena/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  test-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Validate default Granny PC keymap preset and scripts
+        run: |
+          python3 -m gr26p validate-keymap presets/granny_pc_default.json
+          python3 -m gr26p game-info
+          bash -n android-bridge/build.sh
+          bash -n scripts/port_on_chromebook.sh
+
+  build-android-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android platform 34 and build-tools 34.0.0
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Compile gr26p-bridge.dex
+        run: |
+          chmod +x android-bridge/build.sh
+          ANDROID_HOME="$ANDROID_SDK_ROOT" bash android-bridge/build.sh
+      - name: Verify DEX classes with dexdump
+        run: |
+          DEXDUMP="$(find "$ANDROID_SDK_ROOT/build-tools" -name dexdump | sort -V | tail -n 1)"
+          DUMP="$("$DEXDUMP" -d android-bridge/build/gr26p-bridge.dex)"
+          for cls in Gr26pInitProvider Gr26pKeymap Gr26pTouchDispatcher Gr26pWindowCallback Gr26pPointerCaptureApi26 Gr26pController Gr26pOverlayView; do
+            echo "$DUMP" | grep -q "Lcom/gr26p/inputbridge/${cls};"
+            echo "Verified class in DEX: ${cls}"
+          done
+      - name: Smoke-test patching, real aapt/zipalign/apksigner verification with the real DEX
+        run: |
+          AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)"
+          python3 - <<'PY' "$AAPT" "$ZIPALIGN" "$APKSIGNER"
+          from pathlib import Path
+          import subprocess, sys, tempfile
+          from tests.test_apk_pipeline import _create_synthetic_bundle
+
+          aapt, zipalign, apksigner = sys.argv[1], sys.argv[2], sys.argv[3]
+          dex = Path("android-bridge/build/gr26p-bridge.dex")
+          with tempfile.TemporaryDirectory() as td:
+              base, split = _create_synthetic_bundle(Path(td))
+              out_apk = Path(td) / "gr26p-real-verify.apk"
+              subprocess.run(
+                  [
+                      sys.executable, "-m", "gr26p", "patch", str(base),
+                      "--splits", str(split),
+                      "-o", str(out_apk),
+                      "--bridge-dex", str(dex),
+                      "--include-default-keymap",
+                      "--sign",
+                  ],
+                  check=True,
+              )
+              subprocess.run([sys.executable, "-m", "gr26p", "verify-apk", str(out_apk), "--require-bridge"], check=True)
+              tree = subprocess.run([aapt, "dump", "xmltree", str(out_apk), "AndroidManifest.xml"], capture_output=True, text=True, check=True)
+              assert "Gr26pInitProvider" in tree.stdout, tree.stdout
+              assert "com.candygame2.test.gr26p.init" in tree.stdout, tree.stdout
+              assert "0x010104f6" in tree.stdout, tree.stdout  # resizeableActivity
+              assert "0x01010545" in tree.stdout, tree.stdout  # appCategory
+              subprocess.run([zipalign, "-c", "-p", "4", str(out_apk)], check=True)
+              subprocess.run([apksigner, "verify", "--verbose", str(out_apk)], check=True)
+              print("REAL AAPT + ZIPALIGN + APKSIGNER + DEX VERIFICATION PASSED!")
+          PY
+      - name: Upload gr26p-bridge.dex artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gr26p-bridge-dex
+          path: android-bridge/build/gr26p-bridge.dex
