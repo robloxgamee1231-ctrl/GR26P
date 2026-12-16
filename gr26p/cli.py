@@ -13,6 +13,7 @@ import zipfile
 from gr26p import __version__
 from gr26p.adb_bridge import check_adb_devices, pull_screenshot, push_keymap
 from gr26p.axml import AxmlError, parse_axml, render_xml_preview
+from gr26p.discover import discover_game_files
 from gr26p.gamejolt_refs import DEVELOPER, ENGINE, GAME_ID, GAME_JOLT_URL, MOBILE_BUILD, PC_BUILD
 from gr26p.inspector import check_apk_alignment, inspect_apk
 from gr26p.keymap import KeymapError, default_preset_path, load_keymap
@@ -287,6 +288,18 @@ def _cmd_pc_port(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_discover(args: argparse.Namespace) -> int:
+    extras = [Path(p) for p in (args.dirs or [])]
+    found = discover_game_files(extras)
+    if args.json:
+        print(json.dumps(found.to_dict(), indent=2))
+    else:
+        print(f"Searched: {', '.join(found.searched_dirs) or '(none)'}")
+        print(f"PC V.1.7.7 zip:     {found.pc_zip or 'not found'} (exact_size={found.pc_exact_match})")
+        print(f"Mobile V.1.8.53 APK: {found.mobile_apk or 'not found'} (exact_size={found.mobile_exact_match})")
+    return 0 if (found.pc_zip or found.mobile_apk) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gr26p",
@@ -378,6 +391,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pcp.add_argument("--height", type=int, default=720)
     p_pcp.add_argument("--json", action="store_true")
     p_pcp.set_defaults(func=_cmd_pc_port)
+
+    p_dis = sub.add_parser("discover", help="Locate downloaded Granny Remake 2026 PC zip or Mobile APK.")
+    p_dis.add_argument("dirs", nargs="*", help="Optional extra directories to scan.")
+    p_dis.add_argument("--json", action="store_true")
+    p_dis.set_defaults(func=_cmd_discover)
 
     return parser
 

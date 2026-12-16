@@ -26,6 +26,8 @@ jobs:
 
   build-android-bridge:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -109,8 +111,29 @@ jobs:
               run_step("apksigner", [apksigner, "verify", "--verbose", str(out_apk)])
               print("::notice::REAL AAPT + ZIPALIGN + APKSIGNER + DEX VERIFICATION PASSED!")
           PY
+      - name: Generate SHA-256 checksum for gr26p-bridge.dex
+        run: |
+          cd android-bridge/build
+          sha256sum gr26p-bridge.dex > gr26p-bridge.dex.sha256
+          cat gr26p-bridge.dex.sha256
       - name: Upload gr26p-bridge.dex artifact
         uses: actions/upload-artifact@v4
         with:
           name: gr26p-bridge-dex
-          path: android-bridge/build/gr26p-bridge.dex
+          path: |
+            android-bridge/build/gr26p-bridge.dex
+            android-bridge/build/gr26p-bridge.dex.sha256
+      - name: Publish gr26p-bridge.dex to prerelease bridge-latest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/a3229cba-gr26p'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view bridge-latest >/dev/null 2>&1; then
+            gh release upload bridge-latest android-bridge/build/gr26p-bridge.dex android-bridge/build/gr26p-bridge.dex.sha256 --clobber
+          else
+            gh release create bridge-latest android-bridge/build/gr26p-bridge.dex android-bridge/build/gr26p-bridge.dex.sha256 \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "GR26P Android Input Bridge DEX" \
+              --notes "Compiled automatically from android-bridge/ (GR26P code only; no third-party game binaries)."
+          fi
