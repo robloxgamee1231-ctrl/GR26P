@@ -39,8 +39,10 @@ def _create_synthetic_bundle(tmpdir: Path) -> tuple[Path, Path]:
 
     with zipfile.ZipFile(base, "w") as zf:
         zf.writestr("AndroidManifest.xml", manifest, compress_type=zipfile.ZIP_DEFLATED)
-        # Intentionally compressed resources.arsc to confirm repacker fixes it to STORED + 4B aligned.
-        zf.writestr("resources.arsc", b"ARSC" + b"\x00" * 60, compress_type=zipfile.ZIP_DEFLATED)
+        # Minimal valid RES_TABLE_TYPE (0x0002) with empty StringPool, intentionally deflated so repacker must store + 4B align it.
+        empty_pool = struct.pack("<HHIIIIII", 0x0001, 28, 28, 0, 0, 0, 0, 0)
+        valid_arsc = struct.pack("<HHI I", 0x0002, 12, 12 + len(empty_pool), 0) + empty_pool
+        zf.writestr("resources.arsc", valid_arsc, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("classes.dex", _fake_dex(), compress_type=zipfile.ZIP_STORED)
         zf.writestr("assets/bin/Data/data.unity3d", unityfs, compress_type=zipfile.ZIP_STORED)
         zf.writestr("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadata, compress_type=zipfile.ZIP_DEFLATED)
