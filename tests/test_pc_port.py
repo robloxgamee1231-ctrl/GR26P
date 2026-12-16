@@ -76,15 +76,18 @@ class TestPcPort(unittest.TestCase):
             for script in ("setup_chromebook_wine.sh", "launch_gr26p_pc.sh"):
                 proc = subprocess.run(["bash", "-n", str(out_dir / script)], capture_output=True, text=True, check=False)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("MouseWarpOverride", (out_dir / "setup_chromebook_wine.sh").read_text(encoding="utf-8"))
+            self.assertIn("GR26P_VIRTUAL_DESKTOP", (out_dir / "launch_gr26p_pc.sh").read_text(encoding="utf-8"))
 
     def test_zip_slip_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            evil = tmp / "evil.zip"
-            with zipfile.ZipFile(evil, "w") as zf:
-                zf.writestr("../escape.txt", b"boom")
-            with self.assertRaises(PcPortError):
-                generate_pc_port_bundle(tmp / "out", pc_source=evil, extract_zip=True)
+            for payload in ("../escape.txt", "../game_evil/boom.txt"):
+                evil = tmp / "evil.zip"
+                with zipfile.ZipFile(evil, "w") as zf:
+                    zf.writestr(payload, b"boom")
+                with self.assertRaises(PcPortError):
+                    generate_pc_port_bundle(tmp / "out", pc_source=evil, extract_zip=True)
 
 
 if __name__ == "__main__":

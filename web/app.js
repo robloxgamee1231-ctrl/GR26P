@@ -178,7 +178,7 @@ async function handlePcFile(file) {
 bindDropzone($("pc-drop"), $("pc-input"), handlePcFile);
 $("btn-dl-pc-launcher").addEventListener("click", () => {
   const sh = buildPcLauncherScript(lastPcExe);
-  triggerDownload(new Blob([sh], { type: "text/x-shellscript" }), "launch_gr26p_pc.sh");
+  triggerDownload(new Blob([sh], { type: "text/x-shellscript" }), "port_gr26p_pc_v177.sh");
 });
 
 // --- Visual Drag-and-Drop HUD Calibrator ---

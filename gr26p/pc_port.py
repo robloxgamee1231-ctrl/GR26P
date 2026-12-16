@@ -259,8 +259,10 @@ def _render_setup_script() -> str:
     return """#!/usr/bin/env bash
 set -euo pipefail
 
-# Installs Wine (x86_64) or checks Box64+Wine (aarch64) inside Chromebook Linux (Crostini).
+# Installs Wine (x86_64) or checks Box64+Wine (aarch64) inside Chromebook Linux (Crostini),
+# initializes a 64-bit WINEPREFIX, and applies Crostini FPS mouse-look + graphics tweaks.
 ARCH="$(uname -m)"
+WINEPREFIX="${WINEPREFIX:-${HOME}/.local/share/gr26p-wine}"
 echo "Detected Chromebook Linux architecture: ${ARCH}"
 
 if [[ "${ARCH}" == "x86_64" ]]; then
@@ -269,14 +271,16 @@ if [[ "${ARCH}" == "x86_64" ]]; then
     sudo dpkg --add-architecture i386 || true
     sudo apt-get update
     sudo apt-get install -y wine wine64 mesa-vulkan-drivers libgl1-mesa-dri xdotool || true
-    echo "Optional DXVK (better D3D11 FPS on Intel Crostini): install dxvk into WINEPREFIX if available."
+    if [[ "${GR26P_INSTALL_DXVK:-0}" == "1" ]]; then
+      sudo apt-get install -y dxvk winetricks || true
+    fi
   else
     echo "Install wine64 + mesa-vulkan-drivers with your distro package manager."
   fi
 elif [[ "${ARCH}" == "aarch64" ]]; then
   echo "ARM64 Chromebook detected."
   if ! command -v box64 >/dev/null 2>&1; then
-    echo "Install Box64 + Wine64 (e.g., via Pi-Apps or building ptitSeb/box64 from GitHub) to run x86_64 Windows builds."
+    echo "Install Box64 + Wine64 (e.g., via Pi-Apps or ptitSeb/box64 from GitHub) to run x86_64 Windows builds."
   else
     echo "box64 found: $(command -v box64)"
   fi
@@ -287,10 +291,21 @@ else
   echo "Unsupported architecture ${ARCH}; consider the Mobile APK V.1.8.53 port path instead."
   exit 1
 fi
+
+WINE_BIN="$(command -v wine64 || command -v wine || true)"
+if [[ -n "${WINE_BIN}" && "${ARCH}" == "x86_64" ]]; then
+  echo "Configuring 64-bit WINEPREFIX at ${WINEPREFIX} (FPS MouseWarpOverride=force for Crostini)..."
+  mkdir -p "${WINEPREFIX}"
+  WINEPREFIX="${WINEPREFIX}" WINEARCH=win64 WINEDEBUG=-all "${WINE_BIN}" reg add \
+    "HKCU\\Software\\Wine\\DirectInput" /v MouseWarpOverride /t REG_SZ /d force /f >/dev/null 2>&1 || true
+  WINEPREFIX="${WINEPREFIX}" WINEARCH=win64 WINEDEBUG=-all "${WINE_BIN}" reg add \
+    "HKCU\\Software\\Wine\\Direct3D" /v csmt /t REG_DWORD /d 1 /f >/dev/null 2>&1 || true
+fi
 """
 
 
 def _render_launch_script(exe_rel: str, width: int, height: int) -> str:
+    safe_exe = exe_rel.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
@@ -299,7 +314,7 @@ set -euo pipefail
 
 BUNDLE_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
 GAME_DIR="${{GR26P_GAME_DIR:-${{BUNDLE_DIR}}/game}}"
-EXE_PATH="${{GAME_DIR}}/{exe_rel}"
+EXE_PATH="${{GAME_DIR}}/{safe_exe}"
 
 if [[ ! -f "${{EXE_PATH}}" ]]; then
   echo "ERROR: Executable not found at ${{EXE_PATH}}" >&2
@@ -308,6 +323,7 @@ if [[ ! -f "${{EXE_PATH}}" ]]; then
 fi
 
 export WINEPREFIX="${{WINEPREFIX:-${{HOME}}/.local/share/gr26p-wine}}"
+export WINEARCH="${{WINEARCH:-win64}}"
 export WINEDEBUG="${{WINEDEBUG:--all}}"
 export STAGING_SHARED_MEMORY=1
 
@@ -316,7 +332,12 @@ if [[ "${{GR26P_SOFTWARE_GL:-0}}" == "1" ]]; then
   export LIBGL_ALWAYS_SOFTWARE=1
 fi
 
-# Prefer DXVK if installed in prefix; otherwise let WineD3D use OpenGL.
+# Optional Wine virtual desktop helps if Crostini Sommelier loses cursor capture on fullscreen toggle.
+VIRTUAL_DESKTOP=()
+if [[ "${{GR26P_VIRTUAL_DESKTOP:-0}}" == "1" ]]; then
+  VIRTUAL_DESKTOP=(explorer "/desktop=GR26P,${{GR26P_WIDTH:-{width}}}x${{GR26P_HEIGHT:-{height}}}")
+fi
+
 WINE_BIN="$(command -v wine64 || command -v wine || true)"
 if [[ -z "${{WINE_BIN}}" ]]; then
   echo "ERROR: wine64/wine not found. Run ./setup_chromebook_wine.sh first." >&2
@@ -327,24 +348,24 @@ UNITY_ARGS=(
   -screen-fullscreen "${{GR26P_FULLSCREEN:-0}}"
   -screen-width "${{GR26P_WIDTH:-{width}}}"
   -screen-height "${{GR26P_HEIGHT:-{height}}}"
-  -force-d3d11
 )
-
 if [[ "${{GR26P_FORCE_GLCORE:-0}}" == "1" ]]; then
-  UNITY_ARGS=(-screen-fullscreen "${{GR26P_FULLSCREEN:-0}}" -screen-width "${{GR26P_WIDTH:-{width}}}" -screen-height "${{GR26P_HEIGHT:-{height}}}" -force-glcore)
+  UNITY_ARGS+=(-force-glcore)
+else
+  UNITY_ARGS+=(-force-d3d11)
 fi
 
 cd "$(dirname "${{EXE_PATH}}")"
 if [[ "$(uname -m)" == "aarch64" ]] && command -v box64 >/dev/null 2>&1; then
-  exec box64 "${{WINE_BIN}}" "${{EXE_PATH}}" "${{UNITY_ARGS[@]}}"
+  exec box64 "${{WINE_BIN}}" "${{VIRTUAL_DESKTOP[@]}}" "${{EXE_PATH}}" "${{UNITY_ARGS[@]}}"
 else
-  exec "${{WINE_BIN}}" "${{EXE_PATH}}" "${{UNITY_ARGS[@]}}"
+  exec "${{WINE_BIN}}" "${{VIRTUAL_DESKTOP[@]}}" "${{EXE_PATH}}" "${{UNITY_ARGS[@]}}"
 fi
 """
 
 
 def _render_desktop_entry(out_dir: Path) -> str:
-    launcher = (out_dir / "launch_gr26p_pc.sh").resolve()
+    launcher = str((out_dir / "launch_gr26p_pc.sh").resolve()).replace('"', '\\"')
     return f"""[Desktop Entry]
 Type=Application
 Name=Granny Remake 2026 (PC on Chromebook)
@@ -376,9 +397,10 @@ def generate_pc_port_bundle(
             game_dir = out_dir / "game"
             game_dir.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(pc_source, "r") as zf:
+                root_resolved = game_dir.resolve()
                 for info in zf.infolist():
                     target = (game_dir / info.filename).resolve()
-                    if not str(target).startswith(str(game_dir.resolve())):
+                    if not target.is_relative_to(root_resolved):
                         raise PcPortError(f"Unsafe zip member path rejected: {info.filename}")
                 zf.extractall(game_dir)
 

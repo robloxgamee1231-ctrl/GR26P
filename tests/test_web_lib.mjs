@@ -168,7 +168,9 @@ async function run() {
   const sh = buildPcLauncherScript(pcInfo.executable);
   assert.ok(sh.includes("Granny_Remake_2026.exe"));
   assert.ok(sh.includes("box64"));
-  console.log("PASS inspectPcZipBlob + buildPcLauncherScript");
+  assert.ok(sh.includes("MouseWarpOverride"));
+  execFileSync("bash", ["-n"], { input: sh });
+  console.log("PASS inspectPcZipBlob + buildPcLauncherScript (bash -n OK)");
 }
 
 run().catch((err) => {
