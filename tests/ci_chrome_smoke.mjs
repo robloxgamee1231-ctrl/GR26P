@@ -67,7 +67,8 @@ async function evalInTab(wsUrl, expr) {
         errors.push(data.params.exceptionDetails?.text || "exception");
       } else if (data.method === "Log.entryAdded" && data.params.entry?.level === "error") {
         const text = data.params.entry.text || "";
-        if (!text.includes("favicon.ico")) errors.push(text);
+        const url = data.params.entry.url || "";
+        errors.push(url ? `${text} (${url})` : text);
       } else if (data.id === evalId) {
         ws.close();
         if (data.error) rejectFn(new Error(JSON.stringify(data.error)));
