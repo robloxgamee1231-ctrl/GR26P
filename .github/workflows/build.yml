@@ -35,14 +35,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android platform 34 and build-tools 34.0.0
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Locate or install Android platform 34 and build-tools
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK}" >> "$GITHUB_ENV"
+          if [[ ! -f "${SDK}/platforms/android-34/android.jar" ]]; then
+            SDKMGR="$(find "${SDK}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+            yes | "$SDKMGR" --licenses >/dev/null || true
+            "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
+          fi
+          ls -la "${SDK}/platforms" "${SDK}/build-tools"
       - name: Compile gr26p-bridge.dex
         run: |
           chmod +x android-bridge/build.sh
-          ANDROID_HOME="$ANDROID_SDK_ROOT" bash android-bridge/build.sh
+          if ! bash android-bridge/build.sh 2>&1 | tee /tmp/build_bridge.log; then
+            {
+              echo "### gr26p-bridge build error"
+              echo '```'
+              tail -n 120 /tmp/build_bridge.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          ls -lh android-bridge/build/gr26p-bridge.dex
       - name: Verify DEX classes with dexdump
         run: |
           DEXDUMP="$(find "$ANDROID_SDK_ROOT/build-tools" -name dexdump | sort -V | tail -n 1)"
@@ -81,8 +97,8 @@ jobs:
               tree = subprocess.run([aapt, "dump", "xmltree", str(out_apk), "AndroidManifest.xml"], capture_output=True, text=True, check=True)
               assert "Gr26pInitProvider" in tree.stdout, tree.stdout
               assert "com.candygame2.test.gr26p.init" in tree.stdout, tree.stdout
-              assert "0x010104f6" in tree.stdout, tree.stdout  # resizeableActivity
-              assert "0x01010545" in tree.stdout, tree.stdout  # appCategory
+              assert "0x010104f6" in tree.stdout, tree.stdout
+              assert "0x01010545" in tree.stdout, tree.stdout
               subprocess.run([zipalign, "-c", "-p", "4", str(out_apk)], check=True)
               subprocess.run([apksigner, "verify", "--verbose", str(out_apk)], check=True)
               print("REAL AAPT + ZIPALIGN + APKSIGNER + DEX VERIFICATION PASSED!")
