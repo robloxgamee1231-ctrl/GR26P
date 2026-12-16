@@ -145,6 +145,13 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
     try {
       const head = await vf.readBytes(64);
       if (isUnityFs(head)) {
+        if (vf.size > 200_000_000) {
+          bundles.push({
+            path: vf.path,
+            error: `Skipped (${Math.round(vf.size / (1024 * 1024))} MiB exceeds 200 MiB browser RAM safety limit); extract with: gr26p pc-breakdown <zip> --extract-portable <dir>`,
+          });
+          continue;
+        }
         const raw = await vf.readBytes();
         const ufs = await openUnityFs(raw);
         bundles.push({

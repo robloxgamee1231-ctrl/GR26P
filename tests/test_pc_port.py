@@ -10,7 +10,15 @@ import unittest
 import zipfile
 
 from gr26p.gamejolt_refs import PC_BUILD
-from gr26p.pc_port import PcPortError, generate_pc_port_bundle, inspect_pc_build, parse_pe_header
+from gr26p.pc_port import (
+    PcPortError,
+    breakdown_pc_build,
+    classify_pc_entry,
+    extract_portable_assets,
+    generate_pc_port_bundle,
+    inspect_pc_build,
+    parse_pe_header,
+)
 from tests.test_elf_and_unity import build_synthetic_metadata
 
 
@@ -57,6 +65,15 @@ class TestPcPort(unittest.TestCase):
                 zf.writestr(f"{root_prefix}/UnityPlayer.dll", _make_pe(0x8664, True, True))
                 zf.writestr(f"{root_prefix}/GameAssembly.dll", _make_pe(0x8664, True, True))
                 zf.writestr(f"{data_prefix}/globalgamemanagers", b"\x00\x002022.3.50f1\x00")
+                zf.writestr(f"{data_prefix}/level0", b"\x00" * 128)
+                zf.writestr(f"{data_prefix}/sharedassets0.assets.resS", b"\x11" * 256)
+                zf.writestr(f"{data_prefix}/boot.config", b"gfx-enable-gfx-jobs=1\nwait-for-native-debugger=0\n")
+                zf.writestr(f"{data_prefix}/app.info", b"Candy522\nGranny Remake 2026\n")
+                zf.writestr(
+                    f"{data_prefix}/ScriptingAssemblies.json",
+                    b'{"names":["Assembly-CSharp.dll","Unity.TextMeshPro.dll"]}',
+                )
+                zf.writestr(f"{data_prefix}/StreamingAssets/intro.ogg", b"OggS" + b"\x00" * 32)
                 zf.writestr(f"{data_prefix}/il2cpp_data/Metadata/global-metadata.dat", build_synthetic_metadata())
 
             rep = inspect_pc_build(zip_path)
@@ -79,6 +96,38 @@ class TestPcPort(unittest.TestCase):
             self.assertIn("MouseWarpOverride", (out_dir / "setup_chromebook_wine.sh").read_text(encoding="utf-8"))
             self.assertIn("GR26P_VIRTUAL_DESKTOP", (out_dir / "launch_gr26p_pc.sh").read_text(encoding="utf-8"))
 
+            bd = breakdown_pc_build(zip_path)
+            self.assertEqual(bd["categories"]["executable"]["count"], 1)
+            self.assertEqual(bd["categories"]["native_runtime"]["count"], 2)
+            self.assertEqual(bd["categories"]["metadata"]["count"], 1)
+            self.assertEqual(bd["categories"]["unity_assets"]["count"], 2)
+            self.assertEqual(bd["categories"]["streaming_data"]["count"], 2)
+            self.assertEqual(bd["categories"]["config_and_misc"]["count"], 3)
+            self.assertEqual(bd["boot_config"]["gfx-enable-gfx-jobs"], "1")
+            self.assertEqual(bd["app_info"]["company"], "Candy522")
+            self.assertEqual(bd["scripting_assemblies"], ["Assembly-CSharp.dll", "Unity.TextMeshPro.dll"])
+            self.assertTrue(bd["port_plan"]["chromebook_runnable_via_wine"])
+            self.assertTrue(bd["port_plan"]["unity_lab_compatible"])
+
+            portable_dir = tmp / "portable"
+            ext = extract_portable_assets(zip_path, portable_dir)
+            self.assertEqual(ext["skipped_windows_binaries"], 3)
+            self.assertEqual(ext["extracted_count"], 8)
+            self.assertFalse((portable_dir / exe_rel).exists())
+            self.assertTrue((portable_dir / f"{data_prefix}/level0").is_file())
+            self.assertTrue((portable_dir / f"{data_prefix}/StreamingAssets/intro.ogg").is_file())
+            self.assertEqual(classify_pc_entry("Game/UnityCrashHandler64.exe"), "native_runtime")
+            self.assertEqual(classify_pc_entry("Game/Game_Data/Managed/Assembly-CSharp.dll"), "metadata")
+
+            # CLI pc-breakdown --json
+            cli = subprocess.run(
+                ["python3", "-m", "gr26p", "pc-breakdown", str(zip_path), "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Unity.TextMeshPro.dll", cli.stdout)
+
     def test_zip_slip_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -88,6 +137,8 @@ class TestPcPort(unittest.TestCase):
                     zf.writestr(payload, b"boom")
                 with self.assertRaises(PcPortError):
                     generate_pc_port_bundle(tmp / "out", pc_source=evil, extract_zip=True)
+                with self.assertRaises(PcPortError):
+                    extract_portable_assets(evil, tmp / "portable_evil")
 
 
 if __name__ == "__main__":

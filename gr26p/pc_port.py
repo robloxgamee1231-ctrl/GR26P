@@ -7,7 +7,10 @@ detects Unity version and Mono vs IL2CPP backend from either a .zip archive or e
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import json
 from pathlib import Path, PurePosixPath
+import re
+import shutil
 import stat
 import struct
 from typing import Any, Optional
@@ -422,4 +425,212 @@ def generate_pc_port_bundle(
         "files": [str(setup_path), str(launch_path), str(desktop_path)],
         "extracted": bool(extract_zip and inspection and inspection.is_zip),
         "inspection": inspection.to_dict() if inspection else None,
+    }
+
+
+PORTABLE_CATEGORIES = ("metadata", "unity_assets", "streaming_data", "config_and_misc")
+
+CATEGORY_PORTABILITY: dict[str, str] = {
+    "executable": "Requires Wine64 (x86_64) or Box64+Wine64 (ARM64) — cannot run natively in WebGL.",
+    "native_runtime": "Windows native runtime/plugins — requires Wine64/Box64 (or source rebuild for WebGL).",
+    "metadata": "Inspectable in browser & Python (IL2CPP global-metadata.dat / Mono Managed DLLs).",
+    "unity_assets": "Portable via Unity Port Lab (/unity/) — extract meshes (.obj), textures, and scene nodes.",
+    "streaming_data": "Portable raw audio/video/texture stream data (used by .assets/.resS decoders).",
+    "config_and_misc": "Readable Unity config/manifest files (boot.config, app.info, ScriptingAssemblies.json).",
+}
+
+_LEVEL_RE = re.compile(r"^level\d+$")
+
+
+def classify_pc_entry(rel_path: str) -> str:
+    """Classify a single file path from a Windows Unity PC build into a porting bucket."""
+    norm = rel_path.replace("\\", "/")
+    low = norm.lower()
+    bn = PurePosixPath(low).name
+
+    if "/streamingassets/" in f"/{low}" or bn.endswith(".ress") or bn.endswith(".resource"):
+        return "streaming_data"
+    if bn == "global-metadata.dat" or ("/managed/" in f"/{low}" and bn.endswith(".dll")):
+        return "metadata"
+    if (
+        bn == "data.unity3d"
+        or bn in ("globalgamemanagers", "globalgamemanagers.assets", "unity default resources", "unity_builtin_extra")
+        or bn.endswith((".assets", ".bundle", ".unity3d"))
+        or bool(_LEVEL_RE.match(bn))
+    ):
+        return "unity_assets"
+    if bn.endswith(".exe") and "unitycrashhandler" not in bn:
+        return "executable"
+    if (
+        bn.endswith(".dll")
+        or "unitycrashhandler" in bn
+        or "/monobleedingedge/" in f"/{low}"
+        or "/d3d12/" in f"/{low}"
+        or "/nvunityplugin" in low
+    ):
+        return "native_runtime"
+    return "config_and_misc"
+
+
+def parse_boot_config(raw: bytes) -> dict[str, str]:
+    """Parse Unity *_Data/boot.config key=value lines."""
+    out: dict[str, str] = {}
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def parse_app_info(raw: bytes) -> dict[str, str]:
+    """Parse Unity *_Data/app.info (line 1 company, line 2 product)."""
+    lines = [ln.strip() for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    return {
+        "company": lines[0] if len(lines) >= 1 else "",
+        "product": lines[1] if len(lines) >= 2 else "",
+    }
+
+
+def breakdown_pc_build(source: Path, *, max_largest: int = 12, max_samples: int = 6) -> dict[str, Any]:
+    """Break down every file in a Windows Unity PC build (.zip or folder) by porting category."""
+    inspection = inspect_pc_build(source)
+    is_zip = source.is_file()
+    entries: list[tuple[str, int]] = []
+    boot_config: dict[str, str] = {}
+    app_info: dict[str, str] = {}
+    scripting_assemblies: list[str] = []
+    streaming_assets: list[str] = []
+
+    def _inspect_small_configs(reader) -> None:
+        nonlocal boot_config, app_info, scripting_assemblies
+        for path, size in entries:
+            low = path.lower()
+            bn = PurePosixPath(low).name
+            if size > 2_000_000:
+                continue
+            try:
+                if bn == "boot.config" and not boot_config:
+                    boot_config = parse_boot_config(reader(path))
+                elif bn == "app.info" and not app_info:
+                    app_info = parse_app_info(reader(path))
+                elif bn == "scriptingassemblies.json" and not scripting_assemblies:
+                    doc = json.loads(reader(path).decode("utf-8", errors="replace"))
+                    if isinstance(doc, dict) and isinstance(doc.get("names"), list):
+                        scripting_assemblies = [str(x) for x in doc["names"]]
+            except (KeyError, OSError, json.JSONDecodeError, zipfile.BadZipFile):
+                continue
+
+    if is_zip:
+        with zipfile.ZipFile(source, "r") as zf:
+            info_map = {i.filename.replace("\\", "/"): i for i in zf.infolist() if not i.is_dir()}
+            entries = [(name, int(info.file_size)) for name, info in info_map.items()]
+            _inspect_small_configs(lambda p: zf.read(info_map[p]))
+    else:
+        for p in sorted(source.rglob("*")):
+            if p.is_file():
+                entries.append((p.relative_to(source).as_posix(), int(p.stat().st_size)))
+        _inspect_small_configs(lambda p: (source / p).read_bytes())
+
+    categories: dict[str, dict[str, Any]] = {
+        k: {"count": 0, "bytes": 0, "portability": v, "samples": []}
+        for k, v in CATEGORY_PORTABILITY.items()
+    }
+    total_bytes = 0
+    for path, size in entries:
+        cat = classify_pc_entry(path)
+        bucket = categories[cat]
+        bucket["count"] += 1
+        bucket["bytes"] += size
+        total_bytes += size
+        if len(bucket["samples"]) < max_samples:
+            bucket["samples"].append(path)
+        if "/streamingassets/" in f"/{path.lower()}" and len(streaming_assets) < 40:
+            streaming_assets.append(path)
+
+    largest = [
+        {"path": path, "bytes": size, "category": classify_pc_entry(path)}
+        for path, size in sorted(entries, key=lambda kv: kv[1], reverse=True)[:max_largest]
+    ]
+
+    portable_bytes = sum(categories[c]["bytes"] for c in PORTABLE_CATEGORIES)
+    wine_only_bytes = categories["executable"]["bytes"] + categories["native_runtime"]["bytes"]
+    port_plan = {
+        "chromebook_runnable_via_wine": bool(inspection.executable and inspection.pe and inspection.pe.get("machine") == "x86_64"),
+        "portable_asset_bytes": portable_bytes,
+        "wine_only_binary_bytes": wine_only_bytes,
+        "unity_lab_compatible": categories["unity_assets"]["count"] > 0 or categories["metadata"]["count"] > 0,
+        "actions": [
+            "Play full game on Chromebook Linux (Crostini): run scripts/port_on_chromebook.sh or browser-generated port_gr26p_pc_v177.sh (Wine64 x86_64 / Box64+Wine64 ARM64).",
+            "Extract portable Unity assets & metadata only (no .exe/.dll): gr26p pc-breakdown <zip> --extract-portable <out_dir>.",
+            "Inspect meshes (.obj), textures, AudioClip names, scene nodes, and IL2CPP strings in browser: open /unity/.",
+        ],
+    }
+
+    return {
+        "inspection": inspection.to_dict(),
+        "total_entries": len(entries),
+        "total_uncompressed_bytes": total_bytes,
+        "categories": categories,
+        "largest_files": largest,
+        "boot_config": boot_config,
+        "app_info": app_info,
+        "scripting_assemblies": scripting_assemblies,
+        "streaming_assets": streaming_assets,
+        "port_plan": port_plan,
+    }
+
+
+def extract_portable_assets(source: Path, out_dir: Path) -> dict[str, Any]:
+    """Safely extract only browser-inspectable/portable Unity data (skips Windows .exe/.dll binaries)."""
+    if not source.exists():
+        raise PcPortError(f"Path does not exist: {source}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    root_resolved = out_dir.resolve()
+    extracted: list[str] = []
+    skipped = 0
+    total_bytes = 0
+
+    if source.is_file():
+        if source.suffix.lower() != ".zip":
+            raise PcPortError(f"Expected a .zip archive or extracted directory, got {source}")
+        with zipfile.ZipFile(source, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                norm = info.filename.replace("\\", "/")
+                if classify_pc_entry(norm) not in PORTABLE_CATEGORIES:
+                    skipped += 1
+                    continue
+                target = (out_dir / norm).resolve()
+                if not target.is_relative_to(root_resolved):
+                    raise PcPortError(f"Unsafe zip member path rejected: {info.filename}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src_f, target.open("wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+                extracted.append(norm)
+                total_bytes += int(info.file_size)
+    else:
+        for p in sorted(source.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(source).as_posix()
+            if classify_pc_entry(rel) not in PORTABLE_CATEGORIES:
+                skipped += 1
+                continue
+            target = (out_dir / rel).resolve()
+            if not target.is_relative_to(root_resolved):
+                raise PcPortError(f"Unsafe relative path rejected: {rel}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, target)
+            extracted.append(rel)
+            total_bytes += int(p.stat().st_size)
+
+    return {
+        "out_dir": str(out_dir),
+        "extracted_count": len(extracted),
+        "extracted_bytes": total_bytes,
+        "skipped_windows_binaries": skipped,
+        "sample_files": extracted[:25],
     }

@@ -10,6 +10,7 @@ let bridgeDexReady = false;
 let keymap = createDefaultKeymap();
 let bgImage = null;
 let lastPcExe = GAME_JOLT_META.pc.executablePath;
+let lastPcReport = null;
 
 // --- Tabs ---
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -154,22 +155,53 @@ $("btn-patch").addEventListener("click", async () => {
   }
 });
 
-// --- PC V.1.7.7 Inspector ---
+// --- PC V.1.7.7 Inspector & File Breakdown ---
+function fmtMiB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
 async function handlePcFile(file) {
   const repEl = $("pc-report");
   repEl.className = "report";
-  repEl.textContent = `Inspecting ${file.name} headers (low-memory slice read)...`;
+  repEl.textContent = `Inspecting ${file.name} directory & headers (low-memory slice read)...`;
+  lastPcReport = null;
+  $("btn-dl-pc-json").disabled = true;
   try {
     const info = await inspectPcZipBlob(file);
+    lastPcReport = { fileName: file.name, ...info };
     if (info.executable) lastPcExe = info.executable;
-    repEl.textContent = [
-      `File: ${file.name} (${info.sizeBytes.toLocaleString()} B) ${info.matchesPcV177Size ? "[matches Game Jolt PC V.1.7.7 size]" : ""}`,
-      `Entries: ${info.entryCount}`,
-      `Executable: ${info.executable || "not found"}`,
-      `PE header: ${info.pe ? `${info.pe.machine} (${info.pe.bits}-bit)` : "unavailable"}`,
-      `Unity: version=${info.unityVersion || "?"}  backend=${info.backend}`,
-      "Chromebook path: runs inside Linux (Crostini) via Wine64 (x86_64) or Box64+Wine64 (ARM64) with native PC controls.",
-    ].join("\n");
+    $("btn-dl-pc-json").disabled = false;
+
+    const lines = [
+      `File: ${file.name} (${info.sizeBytes.toLocaleString()} B, ${fmtMiB(info.totalUncompressedBytes)} uncompressed) ${info.matchesPcV177Size ? "[matches Game Jolt PC V.1.7.7 size]" : ""}`,
+      `Entries: ${info.entryCount}   Executable: ${info.executable || "not found"}   PE: ${info.pe ? `${info.pe.machine} (${info.pe.bits}-bit)` : "unavailable"}`,
+      `Unity: version=${info.unityVersion || "?"}   backend=${info.backend}${info.metaInfo ? `   metadata=${info.metaInfo.magicHex} v${info.metaInfo.version ?? "?"} (encrypted=${info.metaInfo.encrypted})` : ""}`,
+    ];
+    if (info.appInfo && (info.appInfo.company || info.appInfo.product)) {
+      lines.push(`App Info: ${info.appInfo.company} / ${info.appInfo.product}`);
+    }
+    if (info.bootConfig && Object.keys(info.bootConfig).length > 0) {
+      lines.push(`boot.config: ${Object.entries(info.bootConfig).slice(0, 8).map(([k, v]) => `${k}=${v}`).join(", ")}`);
+    }
+    if (info.scriptingAssemblies.length > 0) {
+      lines.push(`ScriptingAssemblies (${info.scriptingAssemblies.length}): ${info.scriptingAssemblies.slice(0, 12).join(", ")}${info.scriptingAssemblies.length > 12 ? " ..." : ""}`);
+    }
+    lines.push("", "Breakdown (what ports vs. what needs Wine64/Box64):");
+    for (const [cat, bucket] of Object.entries(info.categories)) {
+      if (bucket.count === 0) continue;
+      lines.push(`  - ${cat.padEnd(16)} ${String(bucket.count).padStart(4)} file(s)  ${fmtMiB(bucket.bytes).padStart(10)}  | ${bucket.portability}`);
+    }
+    if (info.largestFiles.length > 0) {
+      lines.push("", "Largest files:");
+      for (const f of info.largestFiles.slice(0, 8)) {
+        lines.push(`  - ${fmtMiB(f.bytes).padStart(10)} [${f.category}] ${f.path}`);
+      }
+    }
+    lines.push(
+      "",
+      `Port Plan: portable data=${fmtMiB(info.portPlan.portableAssetBytes)} | Windows-only binaries=${fmtMiB(info.portPlan.wineOnlyBinaryBytes)} | Wine64/Box64 ready=${info.portPlan.chromebookRunnableViaWine ? "YES" : "CHECK"} | /unity/ compatible=${info.portPlan.unityLabCompatible ? "YES" : "NO"}`
+    );
+    repEl.textContent = lines.join("\n");
   } catch (e) {
     repEl.textContent = `Inspection error: ${e.message || e}`;
   }
@@ -179,6 +211,10 @@ bindDropzone($("pc-drop"), $("pc-input"), handlePcFile);
 $("btn-dl-pc-launcher").addEventListener("click", () => {
   const sh = buildPcLauncherScript(lastPcExe);
   triggerDownload(new Blob([sh], { type: "text/x-shellscript" }), "port_gr26p_pc_v177.sh");
+});
+$("btn-dl-pc-json").addEventListener("click", () => {
+  if (!lastPcReport) return;
+  triggerDownload(new Blob([JSON.stringify(lastPcReport, null, 2)], { type: "application/json" }), "gr26p_pc_breakdown.json");
 });
 
 // --- Visual Drag-and-Drop HUD Calibrator ---

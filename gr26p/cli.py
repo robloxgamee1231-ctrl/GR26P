@@ -17,7 +17,13 @@ from gr26p.discover import discover_game_files
 from gr26p.gamejolt_refs import DEVELOPER, ENGINE, GAME_ID, GAME_JOLT_URL, MOBILE_BUILD, PC_BUILD
 from gr26p.inspector import check_apk_alignment, inspect_apk
 from gr26p.keymap import KeymapError, default_preset_path, load_keymap
-from gr26p.pc_port import PcPortError, generate_pc_port_bundle, inspect_pc_build
+from gr26p.pc_port import (
+    PcPortError,
+    breakdown_pc_build,
+    extract_portable_assets,
+    generate_pc_port_bundle,
+    inspect_pc_build,
+)
 from gr26p.repacker import PatchOptions, patch_apk
 
 
@@ -270,6 +276,37 @@ def _cmd_pc_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_pc_breakdown(args: argparse.Namespace) -> int:
+    source = Path(args.source)
+    report = breakdown_pc_build(source)
+    if args.extract_portable:
+        report["portable_extract"] = extract_portable_assets(source, Path(args.extract_portable))
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        ins = report["inspection"]
+        print(f"PC Breakdown: {ins['source']} ({report['total_entries']} files, {report['total_uncompressed_bytes'] / (1024 * 1024):.2f} MiB uncompressed)")
+        print(f"Executable: {ins['executable']}  PE={ins['pe']}  Unity={ins['unity_version']} ({ins['unity_backend']})")
+        if report["app_info"]:
+            print(f"App Info: {report['app_info'].get('company')} / {report['app_info'].get('product')}")
+        if report["boot_config"]:
+            print(f"boot.config keys ({len(report['boot_config'])}): {', '.join(list(report['boot_config'])[:10])}")
+        if report["scripting_assemblies"]:
+            print(f"ScriptingAssemblies ({len(report['scripting_assemblies'])}): {', '.join(report['scripting_assemblies'][:12])}")
+        print("\nCategories:")
+        for cat, data in report["categories"].items():
+            if data["count"] == 0:
+                continue
+            print(f"  - {cat:16s} {data['count']:4d} file(s), {data['bytes'] / (1024 * 1024):7.2f} MiB  | {data['portability']}")
+        print("\nLargest files:")
+        for item in report["largest_files"][:8]:
+            print(f"  - {item['bytes'] / (1024 * 1024):7.2f} MiB [{item['category']}] {item['path']}")
+        if "portable_extract" in report:
+            ex = report["portable_extract"]
+            print(f"\nPortable extract -> {ex['out_dir']}: {ex['extracted_count']} file(s) ({ex['extracted_bytes'] / (1024 * 1024):.2f} MiB), skipped {ex['skipped_windows_binaries']} Windows binary file(s).")
+    return 0
+
+
 def _cmd_pc_port(args: argparse.Namespace) -> int:
     res = generate_pc_port_bundle(
         Path(args.output),
@@ -382,6 +419,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_pci.add_argument("source")
     p_pci.add_argument("--json", action="store_true")
     p_pci.set_defaults(func=_cmd_pc_inspect)
+
+    p_pcb = sub.add_parser("pc-breakdown", help="Classify every file in a PC Unity build and optionally extract portable assets.")
+    p_pcb.add_argument("source")
+    p_pcb.add_argument("--extract-portable", help="Extract only portable Unity assets/metadata/streams (skips .exe/.dll).")
+    p_pcb.add_argument("--json", action="store_true")
+    p_pcb.set_defaults(func=_cmd_pc_breakdown)
 
     p_pcp = sub.add_parser("pc-port", help="Generate Chromebook Crostini Wine/Box64 launcher bundle for PC V.1.7.7.")
     p_pcp.add_argument("-o", "--output", required=True)

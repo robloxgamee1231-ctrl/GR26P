@@ -56,6 +56,13 @@ with zipfile.ZipFile(buf, "w") as z:
     z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026.exe", bytes(pe))
     z.writestr("Granny Remake 2026 PC V.1.77/GameAssembly.dll", b"MZ" + b"\\x00" * 64)
     z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/globalgamemanagers", b"\\x00"*20 + b"2022.3.20f1\\x00")
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/level0", b"\\x00" * 128)
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/sharedassets0.assets.resS", b"\\x11" * 256)
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/boot.config", b"gfx-enable-gfx-jobs=1\\n")
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/app.info", b"Candy522\\nGranny Remake 2026\\n")
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/ScriptingAssemblies.json", b'{"names":["Assembly-CSharp.dll"]}')
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/StreamingAssets/intro.ogg", b"OggS" + b"\\x00" * 16)
+    z.writestr("Granny Remake 2026 PC V.1.77/Granny_Remake_2026_Data/il2cpp_data/Metadata/global-metadata.dat", struct.pack("<II", 0xFAB11BAF, 29) + b"\\x00" * 64)
 sys.stdout.buffer.write(buf.getvalue())
 `;
   return new Uint8Array(execFileSync("python3", ["-c", py]));
@@ -165,12 +172,27 @@ async function run() {
   assert.equal(pcInfo.pe.machine, "x86_64");
   assert.equal(pcInfo.backend, "il2cpp");
   assert.equal(pcInfo.unityVersion, "2022.3.20f1");
+  assert.equal(pcInfo.categories.executable.count, 1);
+  assert.equal(pcInfo.categories.native_runtime.count, 1);
+  assert.equal(pcInfo.categories.metadata.count, 1);
+  assert.equal(pcInfo.categories.unity_assets.count, 2);
+  assert.equal(pcInfo.categories.streaming_data.count, 2);
+  assert.equal(pcInfo.categories.config_and_misc.count, 3);
+  assert.equal(pcInfo.bootConfig["gfx-enable-gfx-jobs"], "1");
+  assert.equal(pcInfo.appInfo.company, "Candy522");
+  assert.deepEqual(pcInfo.scriptingAssemblies, ["Assembly-CSharp.dll"]);
+  assert.equal(pcInfo.streamingAssets.length, 1);
+  assert.equal(pcInfo.metaInfo.encrypted, false);
+  assert.equal(pcInfo.metaInfo.version, 29);
+  assert.equal(pcInfo.portPlan.chromebookRunnableViaWine, true);
+  assert.equal(pcInfo.portPlan.unityLabCompatible, true);
+  assert.ok(pcInfo.largestFiles.length >= 5);
   const sh = buildPcLauncherScript(pcInfo.executable);
   assert.ok(sh.includes("Granny_Remake_2026.exe"));
   assert.ok(sh.includes("box64"));
   assert.ok(sh.includes("MouseWarpOverride"));
   execFileSync("bash", ["-n"], { input: sh });
-  console.log("PASS inspectPcZipBlob + buildPcLauncherScript (bash -n OK)");
+  console.log("PASS inspectPcZipBlob breakdown + buildPcLauncherScript (bash -n OK)");
 }
 
 run().catch((err) => {

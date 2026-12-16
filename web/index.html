@@ -135,8 +135,10 @@
         <div id="pc-report" class="report muted">No PC zip loaded yet.</div>
         <div class="row mt">
           <button id="btn-dl-pc-launcher" class="btn primary">Download Turnkey PC V.1.7.7 Installer (.sh)</button>
+          <button id="btn-dl-pc-json" class="btn" disabled>Download Breakdown JSON</button>
+          <a href="./unity/" class="btn">Open Unity Port Lab (/unity/)</a>
         </div>
-        <p class="hint mt">In Chromebook Linux (Crostini), run: <code>bash ~/Downloads/port_gr26p_pc_v177.sh</code> &mdash; auto-finds <code>granny-remake-2026-pc-v.1.77.zip</code>, extracts it, installs Wine64 (or checks Box64 on ARM64), applies <code>MouseWarpOverride=force</code> for FPS mouse-look, adds a ChromeOS app shortcut, and launches.</p>
+        <p class="hint mt">In Chromebook Linux (Crostini), run: <code>bash ~/Downloads/port_gr26p_pc_v177.sh</code> &mdash; auto-finds <code>granny-remake-2026-pc-v.1.77.zip</code>, extracts it, installs Wine64 (or checks Box64 on ARM64), applies <code>MouseWarpOverride=force</code> for FPS mouse-look, adds a ChromeOS app shortcut, and launches. Or run <code>python3 -m gr26p pc-breakdown &lt;zip&gt; --extract-portable ./portable</code> to strip Windows binaries and extract only Unity assets/metadata.</p>
       </div>
     </section>
   </main>

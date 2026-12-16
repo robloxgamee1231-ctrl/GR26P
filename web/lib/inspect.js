@@ -115,12 +115,79 @@ export async function inspectApkBlob(blob) {
   };
 }
 
+const LEVEL_RE = /^level\d+$/;
+const PORTABLE_CATS = ["metadata", "unity_assets", "streaming_data", "config_and_misc"];
+const CATEGORY_PORTABILITY = {
+  executable: "Requires Wine64 (x86_64) or Box64+Wine64 (ARM64) — cannot run natively in WebGL.",
+  native_runtime: "Windows native runtime/plugins — requires Wine64/Box64 (or source rebuild for WebGL).",
+  metadata: "Inspectable in browser & Python (IL2CPP global-metadata.dat / Mono Managed DLLs).",
+  unity_assets: "Portable via Unity Port Lab (/unity/) — extract meshes (.obj), textures, and scene nodes.",
+  streaming_data: "Portable raw audio/video/texture stream data (used by .assets/.resS decoders).",
+  config_and_misc: "Readable Unity config/manifest files (boot.config, app.info, ScriptingAssemblies.json).",
+};
+
+export function classifyPcEntry(relPath) {
+  const norm = relPath.replace(/\\/g, "/");
+  const low = norm.toLowerCase();
+  const slash = low.lastIndexOf("/");
+  const bn = slash >= 0 ? low.slice(slash + 1) : low;
+
+  if (low.includes("/streamingassets/") || low.startsWith("streamingassets/") || bn.endsWith(".ress") || bn.endsWith(".resource")) {
+    return "streaming_data";
+  }
+  if (bn === "global-metadata.dat" || (low.includes("/managed/") && bn.endsWith(".dll"))) {
+    return "metadata";
+  }
+  if (
+    bn === "data.unity3d" ||
+    bn === "globalgamemanagers" ||
+    bn === "globalgamemanagers.assets" ||
+    bn === "unity default resources" ||
+    bn === "unity_builtin_extra" ||
+    bn.endsWith(".assets") ||
+    bn.endsWith(".bundle") ||
+    bn.endsWith(".unity3d") ||
+    LEVEL_RE.test(bn)
+  ) {
+    return "unity_assets";
+  }
+  if (bn.endsWith(".exe") && !bn.includes("unitycrashhandler")) return "executable";
+  if (
+    bn.endsWith(".dll") ||
+    bn.includes("unitycrashhandler") ||
+    low.includes("/monobleedingedge/") ||
+    low.includes("/d3d12/") ||
+    low.includes("/nvunityplugin")
+  ) {
+    return "native_runtime";
+  }
+  return "config_and_misc";
+}
+
+function parseBootConfigText(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s || s.startsWith("#")) continue;
+    const eq = s.indexOf("=");
+    if (eq <= 0) continue;
+    out[s.slice(0, eq).trim()] = s.slice(eq + 1).trim();
+  }
+  return out;
+}
+
+function parseAppInfoText(text) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return { company: lines[0] || "", product: lines[1] || "" };
+}
+
 export async function inspectPcZipBlob(blob) {
   const zip = await openZipBlob(blob);
+  const files = zip.entries.filter((e) => !e.name.endsWith("/"));
   const exePref = GAME_JOLT_META.pc.executablePath.toLowerCase();
-  let exeEntry = zip.entries.find((e) => e.name.replace(/\\/g, "/").toLowerCase() === exePref) || null;
+  let exeEntry = files.find((e) => e.name.replace(/\\/g, "/").toLowerCase() === exePref) || null;
   if (!exeEntry) {
-    exeEntry = zip.entries.find(
+    exeEntry = files.find(
       (e) =>
         e.name.toLowerCase().endsWith(".exe") &&
         !e.name.toLowerCase().includes("unitycrashhandler") &&
@@ -128,21 +195,98 @@ export async function inspectPcZipBlob(blob) {
     ) || null;
   }
   const pe = exeEntry ? parsePeHeader(await zip.readEntryBytes(exeEntry, 4096)) : null;
-  const hasGameAsm = zip.entries.some((e) => e.name.toLowerCase().endsWith("/gameassembly.dll"));
-  const hasMono = zip.entries.some((e) => e.name.toLowerCase().endsWith("/managed/assembly-csharp.dll"));
-  const verEntry = zip.entries.find((e) => {
-    const low = e.name.toLowerCase();
-    return low.endsWith("/globalgamemanagers") || low.endsWith("/data.unity3d");
+  const hasGameAsm = files.some((e) => e.name.toLowerCase().endsWith("/gameassembly.dll") || e.name.toLowerCase() === "gameassembly.dll");
+  const hasMono = files.some((e) => e.name.toLowerCase().endsWith("/managed/assembly-csharp.dll"));
+  const verEntry = files.find((e) => {
+    const low = e.name.replace(/\\/g, "/").toLowerCase();
+    return low.endsWith("/globalgamemanagers") || low.endsWith("/data.unity3d") || low === "globalgamemanagers" || low === "data.unity3d";
   });
   const unityVersion = verEntry ? detectUnityVersion(await zip.readEntryBytes(verEntry, 65536)) : null;
+
+  const categories = {};
+  for (const [k, desc] of Object.entries(CATEGORY_PORTABILITY)) {
+    categories[k] = { count: 0, bytes: 0, portability: desc, samples: [] };
+  }
+  let totalUncompressedBytes = 0;
+  let bootConfig = null;
+  let appInfo = null;
+  let scriptingAssemblies = [];
+  const streamingAssets = [];
+  let metaInfo = null;
+  const ranked = [];
+
+  for (const e of files) {
+    const norm = e.name.replace(/\\/g, "/");
+    const low = norm.toLowerCase();
+    const bn = low.slice(low.lastIndexOf("/") + 1);
+    const cat = classifyPcEntry(norm);
+    const sz = Number(e.uncompSize || 0);
+    totalUncompressedBytes += sz;
+    categories[cat].count += 1;
+    categories[cat].bytes += sz;
+    if (categories[cat].samples.length < 6) categories[cat].samples.push(norm);
+    ranked.push({ path: norm, bytes: sz, category: cat });
+    if ((low.includes("/streamingassets/") || low.startsWith("streamingassets/")) && streamingAssets.length < 40) {
+      streamingAssets.push(norm);
+    }
+
+    if (sz > 0 && sz <= 2_000_000) {
+      try {
+        if (bn === "boot.config" && !bootConfig) {
+          bootConfig = parseBootConfigText(new TextDecoder("utf-8", { fatal: false }).decode(await zip.readEntryBytes(e)));
+        } else if (bn === "app.info" && !appInfo) {
+          appInfo = parseAppInfoText(new TextDecoder("utf-8", { fatal: false }).decode(await zip.readEntryBytes(e)));
+        } else if (bn === "scriptingassemblies.json" && scriptingAssemblies.length === 0) {
+          const doc = JSON.parse(new TextDecoder("utf-8", { fatal: false }).decode(await zip.readEntryBytes(e)));
+          if (doc && Array.isArray(doc.names)) scriptingAssemblies = doc.names.map(String);
+        }
+      } catch {
+        // Ignore malformed optional metadata JSON/text entries.
+      }
+    }
+    if (bn === "global-metadata.dat" && !metaInfo) {
+      const head = await zip.readEntryBytes(e, 8);
+      if (head.length >= 8) {
+        const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
+        const magic = dv.getUint32(0, true);
+        metaInfo = {
+          path: norm,
+          sizeBytes: sz,
+          magicHex: `0x${magic.toString(16).padStart(8, "0")}`,
+          version: magic === 0xfab11baf ? dv.getUint32(4, true) : null,
+          encrypted: magic !== 0xfab11baf,
+        };
+      }
+    }
+  }
+
+  ranked.sort((a, b) => b.bytes - a.bytes);
+  const largestFiles = ranked.slice(0, 12);
+  const portableAssetBytes = PORTABLE_CATS.reduce((acc, c) => acc + categories[c].bytes, 0);
+  const wineOnlyBinaryBytes = categories.executable.bytes + categories.native_runtime.bytes;
+
   return {
     sizeBytes: blob.size,
+    totalUncompressedBytes,
     matchesPcV177Size: blob.size === GAME_JOLT_META.pc.filesizeBytes,
     executable: exeEntry ? exeEntry.name.replace(/\\/g, "/") : null,
     pe,
     backend: hasGameAsm ? "il2cpp" : hasMono ? "mono" : "unknown",
     unityVersion,
-    entryCount: zip.entries.length,
+    entryCount: files.length,
+    categories,
+    largestFiles,
+    bootConfig,
+    appInfo,
+    scriptingAssemblies,
+    streamingAssets,
+    metaInfo,
+    portPlan: {
+      chromebookRunnableViaWine: Boolean(exeEntry && pe && pe.machine === "x86_64"),
+      portableAssetBytes,
+      wineOnlyBinaryBytes,
+      unityLabCompatible: categories.unity_assets.count > 0 || categories.metadata.count > 0,
+    },
   };
 }
 
