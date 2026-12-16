@@ -169,7 +169,12 @@ jobs:
       - name: Smoke-test /, /play/, and /unity/ in real headless Google Chrome (WebGL)
         run: |
           if CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)" && [[ -n "$CHROME" ]]; then
-            CHROME_BIN="$CHROME" node tests/ci_chrome_smoke.mjs pages-dist
+            if ! OUT="$(CHROME_BIN="$CHROME" node tests/ci_chrome_smoke.mjs pages-dist 2>&1)"; then
+              CLEAN="$(echo "$OUT" | tr '\n' ' ' | cut -c1-900)"
+              echo "::error::CHROME SMOKE FAILED: ${CLEAN}"
+              exit 1
+            fi
+            echo "$OUT"
             echo "::notice::REAL HEADLESS CHROME WEBGL SMOKE TEST PASSED (/, /play/, /unity/)!"
           else
             echo "::warning::google-chrome not found on runner; skipping browser WebGL smoke test"
