@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GR26P Unity Port Lab — Client-Side UnityFS / SerializedFile / IL2CPP Engine</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23172554'/><text x='16' y='21' text-anchor='middle' fill='%2338bdf8' font-size='14' font-family='sans-serif' font-weight='bold'>U3</text></svg>" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>GR26P Unity Port Lab</h1>
+      <p class="sub">Real client-side UnityFS (LZ4/LZMA), SerializedFile v15–v22+, Mesh/Texture2D &amp; IL2CPP metadata loader</p>
+    </div>
+    <div class="row">
+      <a class="btn ghost" href="../play/">WebGL House &#9654;</a>
+      <a class="btn ghost" href="../">APK Patcher &larr;</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="notice">
+        Drop your own <strong>Mobile APK</strong>, <strong>PC V.1.7.7 zip</strong>, <code>.unity3d</code>, or <code>.assets</code> file.
+        Everything decodes locally via <code>Blob.slice</code> — zero uploads.
+        <br /><br />
+        <strong>What runs:</strong> real UnityFS bundles (LZ4/LZMA), SerializedFile objects, TypeTree Meshes (WebGL 3D + <code>.obj</code>), Texture2D (RGBA32/RGB24/DXT1/DXT5 + PNG), and unencrypted IL2CPP <code>global-metadata.dat</code> strings.
+        <br />
+        <strong>What cannot run:</strong> compiled ARM64 <code>libil2cpp.so</code> / x86_64 <code>GameAssembly.dll</code> gameplay scripts (no Unity source).
+      </div>
+
+      <label id="drop" class="dropzone" for="file-input">
+        <input id="file-input" type="file" accept=".apk,.zip,.unity3d,.bundle,.assets,.dat" />
+        <strong>Drop APK / PC ZIP / .unity3d / .assets</strong>
+        <span class="muted">Zero server uploads</span>
+      </label>
+      <div id="status" class="status muted">Waiting for Unity package...</div>
+      <div id="summary" class="summary hidden"></div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="meshes">Meshes</button>
+        <button class="tab" data-tab="textures">Textures</button>
+        <button class="tab" data-tab="audio">Audio</button>
+        <button class="tab" data-tab="metadata">IL2CPP</button>
+        <button class="tab" data-tab="classes">Classes</button>
+      </div>
+
+      <input id="filter" class="search" type="text" placeholder="Filter items..." />
+      <div id="list" class="list"></div>
+    </aside>
+
+    <section class="viewport">
+      <div class="vp-bar">
+        <span id="vp-title" class="muted">3D Mesh &amp; Scene Viewport — WASD + Drag / Pointer Lock</span>
+        <div class="row">
+          <button id="btn-load-scene" class="btn small primary" disabled>Load Scene</button>
+          <button id="btn-export-obj" class="btn small ghost" disabled>Export .OBJ</button>
+          <button id="btn-reset-cam" class="btn small ghost">Reset Camera</button>
+          <button id="btn-wire" class="btn small ghost">Wireframe: OFF</button>
+        </div>
+      </div>
+      <canvas id="vp-canvas"></canvas>
+      <div id="tex-preview" class="tex-preview hidden">
+        <img id="tex-img" alt="Decoded Unity Texture2D" />
+        <div class="row">
+          <span id="tex-meta" class="muted"></span>
+          <a id="tex-dl" class="btn small primary" download="texture.png">Download PNG</a>
+          <button id="tex-close" class="btn small ghost">Close</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

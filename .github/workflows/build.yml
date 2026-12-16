@@ -1,0 +1,221 @@
+name: Build and Test GR26P
+
+on:
+  push:
+    branches: ["main", "arena/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  test-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Syntax-check and test Web Studio ES modules
+        run: |
+          for f in web/app.js web/lib/*.js web/play/*.js web/unity/*.js; do node --check "$f"; done
+          node tests/test_web_lib.mjs
+          node tests/test_web_game.mjs
+          node tests/test_web_unity.mjs
+      - name: Validate default Granny PC keymap preset and scripts
+        run: |
+          python3 -m gr26p validate-keymap presets/granny_pc_default.json
+          python3 -m gr26p game-info
+          bash -n android-bridge/build.sh
+          bash -n scripts/port_on_chromebook.sh
+
+  build-android-bridge:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Locate or install Android platform 34 and build-tools
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK}" >> "$GITHUB_ENV"
+          if [[ ! -f "${SDK}/platforms/android-34/android.jar" ]]; then
+            SDKMGR="$(find "${SDK}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+            yes | "$SDKMGR" --licenses >/dev/null || true
+            "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
+          fi
+          ls -la "${SDK}/platforms" "${SDK}/build-tools"
+      - name: Compile gr26p-bridge.dex
+        run: |
+          chmod +x android-bridge/build.sh
+          if ! bash android-bridge/build.sh 2>&1 | tee /tmp/build_bridge.log; then
+            {
+              echo "### gr26p-bridge build error"
+              echo '```'
+              tail -n 120 /tmp/build_bridge.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          ls -lh android-bridge/build/gr26p-bridge.dex
+      - name: Verify DEX classes with dexdump
+        run: |
+          DEXDUMP="$(find "$ANDROID_SDK_ROOT/build-tools" -name dexdump | sort -V | tail -n 1)"
+          DUMP="$("$DEXDUMP" -d android-bridge/build/gr26p-bridge.dex)"
+          for cls in Gr26pInitProvider Gr26pKeymap Gr26pTouchDispatcher Gr26pWindowCallback Gr26pPointerCaptureApi26 Gr26pController Gr26pOverlayView; do
+            echo "$DUMP" | grep -q "Lcom/gr26p/inputbridge/${cls};"
+            echo "Verified class in DEX: ${cls}"
+          done
+      - name: Smoke-test patching, real aapt/zipalign/apksigner verification with the real DEX
+        run: |
+          AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)"
+          python3 - <<'PY' "$AAPT" "$ZIPALIGN" "$APKSIGNER"
+          from pathlib import Path
+          import subprocess, sys, tempfile
+          from tests.test_apk_pipeline import _create_synthetic_bundle
+
+          def run_step(label, cmd):
+              p = subprocess.run(cmd, capture_output=True, text=True)
+              if p.returncode != 0:
+                  msg = f"{label} FAILED (exit {p.returncode}): {(p.stdout + p.stderr).replace(chr(10), ' | ')[:900]}"
+                  print(f"::error::{msg}")
+                  sys.exit(p.returncode)
+              return p
+
+          aapt, zipalign, apksigner = sys.argv[1], sys.argv[2], sys.argv[3]
+          dex = Path("android-bridge/build/gr26p-bridge.dex")
+          with tempfile.TemporaryDirectory() as td:
+              base, split = _create_synthetic_bundle(Path(td))
+              out_apk = Path(td) / "gr26p-real-verify.apk"
+              run_step("patch", [
+                  sys.executable, "-m", "gr26p", "patch", str(base),
+                  "--splits", str(split),
+                  "-o", str(out_apk),
+                  "--bridge-dex", str(dex),
+                  "--include-default-keymap",
+                  "--sign",
+              ])
+              run_step("verify-apk", [sys.executable, "-m", "gr26p", "verify-apk", str(out_apk), "--require-bridge"])
+              tree = run_step("aapt-xmltree", [aapt, "dump", "xmltree", str(out_apk), "AndroidManifest.xml"])
+              for needle in ("Gr26pInitProvider", "com.candygame2.test.gr26p.init", "0x010104f6", "0x01010545"):
+                  if needle not in tree.stdout:
+                      snippet = tree.stdout.replace("\n", " | ")[:800]
+                      print(f"::error::Missing {needle} in aapt xmltree: {snippet}")
+                      sys.exit(1)
+              run_step("zipalign", [zipalign, "-c", "-p", "4", str(out_apk)])
+              run_step("apksigner", [apksigner, "verify", "--verbose", str(out_apk)])
+              print("::notice::REAL AAPT + ZIPALIGN + APKSIGNER + DEX VERIFICATION PASSED!")
+          PY
+      - name: Generate SHA-256 checksum for gr26p-bridge.dex
+        run: |
+          cd android-bridge/build
+          sha256sum gr26p-bridge.dex > gr26p-bridge.dex.sha256
+          cat gr26p-bridge.dex.sha256
+      - name: Verify browser WebCrypto APK v2 signer with real aapt/zipalign/apksigner
+        run: |
+          AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -name zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)"
+          OUT_APK="$RUNNER_TEMP/gr26p-web-signed.apk"
+          node tests/test_web_lib.mjs --dex android-bridge/build/gr26p-bridge.dex --emit-apk "$OUT_APK"
+          if ! TREE="$("$AAPT" dump xmltree "$OUT_APK" AndroidManifest.xml 2>&1)"; then
+            echo "::error::WEB aapt xmltree FAILED: ${TREE}"
+            exit 1
+          fi
+          for needle in "Gr26pInitProvider" "com.candygame2.test.gr26p.init" "0x010104f6" "0x01010545"; do
+            if ! echo "$TREE" | grep -q "$needle"; then
+              echo "::error::WEB aapt xmltree missing ${needle}"
+              exit 1
+            fi
+          done
+          if ! ZA="$("$ZIPALIGN" -c -p 4 "$OUT_APK" 2>&1)"; then
+            echo "::error::WEB zipalign FAILED: ${ZA}"
+            exit 1
+          fi
+          if ! AS="$("$APKSIGNER" verify --verbose --min-sdk-version 24 "$OUT_APK" 2>&1)"; then
+            echo "::error::WEB apksigner FAILED: ${AS}"
+            exit 1
+          fi
+          echo "$AS"
+          echo "::notice::WEB STUDIO WEBCRYPTO APK V2 + REAL AAPT/ZIPALIGN/APKSIGNER PASSED!"
+      - name: Package GitHub Pages bundle (web/ + compiled gr26p-bridge.dex)
+        run: |
+          rm -rf pages-dist
+          mkdir -p pages-dist
+          cp -r web/* pages-dist/
+          cp android-bridge/build/gr26p-bridge.dex pages-dist/gr26p-bridge.dex
+          cp android-bridge/build/gr26p-bridge.dex.sha256 pages-dist/gr26p-bridge.dex.sha256
+          touch pages-dist/.nojekyll
+          ls -lh pages-dist/
+      - name: Smoke-test /, /play/, and /unity/ in real headless Google Chrome (WebGL)
+        run: |
+          if CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)" && [[ -n "$CHROME" ]]; then
+            if ! OUT="$(CHROME_BIN="$CHROME" node tests/ci_chrome_smoke.mjs pages-dist 2>&1)"; then
+              CLEAN="$(echo "$OUT" | tr '\n' ' ' | cut -c1-900)"
+              echo "::error::CHROME SMOKE FAILED: ${CLEAN}"
+              exit 1
+            fi
+            echo "$OUT"
+            echo "::notice::REAL HEADLESS CHROME WEBGL SMOKE TEST PASSED (/, /play/, /unity/)!"
+          else
+            echo "::warning::google-chrome not found on runner; skipping browser WebGL smoke test"
+          fi
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+      - name: Upload gr26p-bridge.dex artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gr26p-bridge-dex
+          path: |
+            android-bridge/build/gr26p-bridge.dex
+            android-bridge/build/gr26p-bridge.dex.sha256
+      - name: Publish gr26p-bridge.dex to prerelease bridge-latest
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/arena/a3229cba-gr26p')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view bridge-latest >/dev/null 2>&1; then
+            gh release upload bridge-latest android-bridge/build/gr26p-bridge.dex android-bridge/build/gr26p-bridge.dex.sha256 --clobber
+          else
+            gh release create bridge-latest android-bridge/build/gr26p-bridge.dex android-bridge/build/gr26p-bridge.dex.sha256 \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "GR26P Android Input Bridge DEX" \
+              --notes "Compiled automatically from android-bridge/ (GR26P code only; no third-party game binaries)."
+          fi
+
+  deploy-pages:
+    needs: [test-python, build-android-bridge]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GR26P Web Studio to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

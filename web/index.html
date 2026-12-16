@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GR26P — Chromebook Porting Studio</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23103a24'/><text x='16' y='21' text-anchor='middle' fill='%234ade80' font-size='14' font-family='sans-serif' font-weight='bold'>GR</text></svg>" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge">GR26P</span>
+      <div>
+        <h1>Granny Remake 2026 — Chromebook Porting Studio</h1>
+        <p class="sub">100% local in your browser &middot; Zero uploads &middot; No Linux terminal needed for Mobile APK</p>
+      </div>
+    </div>
+    <div class="row">
+      <a class="btn primary" href="./play/">Play Browser Edition &#9654;</a>
+      <a class="btn ghost" href="./unity/">Unity Port Lab</a>
+      <a class="btn ghost" href="https://gamejolt.com/games/grannyremake2026/1071536" target="_blank" rel="noopener noreferrer">Game Jolt Page &#8599;</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="notice">
+      Candy&rsquo;s compiled 249&nbsp;MB APK and 594&nbsp;MB Windows EXE cannot run directly as WebGL without Unity source code.
+      You have two choices here: click <strong>Play Browser Edition</strong> above for an <strong>original zero-dependency WebGL house-escape build</strong> using Granny PC controls (NOT Candy&rsquo;s binary),
+      or drop your Game Jolt download below to patch, align, and v2-sign the real Mobile APK locally in this tab.
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="mobile" role="tab">Mobile APK V.1.8.53 &rarr; Chromebook + PC Controls</button>
+      <button class="tab" data-tab="pc" role="tab">PC V.1.7.7 Inspector &amp; Wine Launcher</button>
+    </div>
+
+    <section id="tab-mobile" class="panel active">
+      <div class="grid-two">
+        <div class="card">
+          <h2>1. Drop Mobile APK</h2>
+          <label id="apk-drop" class="dropzone" for="apk-input">
+            <input id="apk-input" type="file" accept=".apk,application/vnd.android.package-archive" />
+            <span class="drop-title">Drop <code>granny-rmake-2026-mobile-1.853.apk</code> here</span>
+            <span class="drop-hint">or click to browse Downloads &middot; Expected size: 249,021,593 B</span>
+          </label>
+          <div id="apk-report" class="report muted">No APK loaded yet.</div>
+
+          <h2 class="mt">2. Options &amp; Build</h2>
+          <div class="opts">
+            <label class="field">
+              <span>Orientation</span>
+              <select id="opt-orientation">
+                <option value="sensorLandscape" selected>sensorLandscape (recommended)</option>
+                <option value="landscape">landscape</option>
+                <option value="userLandscape">userLandscape</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>.so Page Align</span>
+              <select id="opt-align">
+                <option value="16384" selected>16 KB (ARCVM + Android 15+)</option>
+                <option value="4096">4 KB (legacy)</option>
+              </select>
+            </label>
+          </div>
+          <label class="check">
+            <input id="opt-inject-bridge" type="checkbox" checked />
+            <span>Inject compiled <code>gr26p-bridge.dex</code> (PC controls + live <code>F2</code> mapper)</span>
+          </label>
+          <div class="row mt">
+            <button id="btn-patch" class="btn primary" disabled>Patch &amp; Download Signed APK</button>
+            <span id="bridge-status" class="pill">Checking DEX...</span>
+          </div>
+          <div id="patch-status" class="status muted"></div>
+        </div>
+
+        <div class="card">
+          <div class="row spread">
+            <h2>Pre-Calibrate Granny PC Controls (Optional)</h2>
+            <div class="row">
+              <label class="btn small ghost" for="shot-input">Load Screenshot</label>
+              <input id="shot-input" type="file" accept="image/*" hidden />
+              <button id="btn-reset-map" class="btn small ghost">Reset</button>
+            </div>
+          </div>
+          <p class="hint">Drag the green <strong>WASD</strong> pad, blue <strong>Mouse Look Zone</strong>, and amber key dots onto a gameplay screenshot — or adjust live in-game later with <strong>F2</strong>.</p>
+          <canvas id="map-canvas" width="800" height="450"></canvas>
+          <div class="opts mt">
+            <label class="field">
+              <span>Mouse Sens X: <strong id="val-sx">2.4</strong></span>
+              <input id="opt-sx" type="range" min="0.4" max="8" step="0.2" value="2.4" />
+            </label>
+            <label class="field">
+              <span>Mouse Sens Y: <strong id="val-sy">2.0</strong></span>
+              <input id="opt-sy" type="range" min="0.4" max="8" step="0.2" value="2.0" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="check"><input id="opt-invert-y" type="checkbox" /><span>Invert Y</span></label>
+            <label class="check"><input id="opt-hints" type="checkbox" /><span>Show key badges in play mode</span></label>
+            <button id="btn-dl-keymap" class="btn small ghost ml-auto">Download Keymap JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt">
+        <h2>Granny PC Keybinds Injected</h2>
+        <div class="keys-grid">
+          <div><kbd>WASD</kbd> / Arrows &mdash; Move</div>
+          <div><kbd>Mouse</kbd> &mdash; Look (<kbd>Tab</kbd>/<kbd>F1</kbd> locks cursor)</div>
+          <div><kbd>E</kbd> &mdash; Pickup / Interact</div>
+          <div><kbd>Space</kbd> &mdash; Drop item</div>
+          <div><kbd>F</kbd> &mdash; Use / Place / Disarm trap</div>
+          <div><kbd>C</kbd> / <kbd>Ctrl</kbd> &mdash; Crouch / Stand</div>
+          <div><kbd>R</kbd> &mdash; Hide / Unhide</div>
+          <div><kbd>LMB</kbd> &mdash; Shoot / Spray</div>
+          <div><kbd>Esc</kbd> &mdash; Pause &amp; unlock mouse</div>
+          <div><kbd>L</kbd> &mdash; Lantern (V.1.8.53)</div>
+          <div><kbd>M</kbd> &mdash; Mic (V.1.8.53)</div>
+          <div><kbd>F2</kbd> &mdash; Live drag-to-map overlay</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-pc" class="panel">
+      <div class="card">
+        <h2>PC V.1.7.7 Inspector &amp; Crostini Wine Launcher</h2>
+        <p class="hint">Reads only ZIP directory &amp; PE/Unity headers via <code>Blob.slice</code> — never loads all 594&nbsp;MB into Chromebook RAM.</p>
+        <label id="pc-drop" class="dropzone" for="pc-input">
+          <input id="pc-input" type="file" accept=".zip,application/zip" />
+          <span class="drop-title">Drop <code>granny-remake-2026-pc-v.1.77.zip</code> here</span>
+          <span class="drop-hint">Expected size: 594,077,947 B &middot; Granny_Remake_2026.exe (Windows x64)</span>
+        </label>
+        <div id="pc-report" class="report muted">No PC zip loaded yet.</div>
+        <div class="row mt">
+          <button id="btn-dl-pc-launcher" class="btn primary">Download Turnkey PC V.1.7.7 Installer (.sh)</button>
+          <button id="btn-dl-pc-json" class="btn" disabled>Download Breakdown JSON</button>
+          <a href="./unity/" class="btn">Open Unity Port Lab (/unity/)</a>
+        </div>
+        <p class="hint mt">In Chromebook Linux (Crostini), run: <code>bash ~/Downloads/port_gr26p_pc_v177.sh</code> &mdash; auto-finds <code>granny-remake-2026-pc-v.1.77.zip</code>, extracts it, installs Wine64 (or checks Box64 on ARM64), applies <code>MouseWarpOverride=force</code> for FPS mouse-look, adds a ChromeOS app shortcut, and launches. Or run <code>python3 -m gr26p pc-breakdown &lt;zip&gt; --extract-portable ./portable</code> to strip Windows binaries and extract only Unity assets/metadata.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Built from <a href="https://github.com/robloxgamee1231-ctrl/GR26P" target="_blank" rel="noopener noreferrer">GR26P</a> &middot; APK v2 signing via WebCrypto RSASSA-PKCS1-v1_5 SHA-256</span>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
