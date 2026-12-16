@@ -7,11 +7,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 import {
+  buildSceneHierarchy,
+  composeTrs,
   decodeDxt1,
   decodeDxt5,
   decodeMeshFromTyped,
   decodeTexture2DFromTyped,
   exportMeshToObj,
+  mulMat4,
 } from "../web/unity/assets_decode.js";
 import { parseIl2CppMetadata } from "../web/unity/il2cpp_meta.js";
 import { loadUnityPackageFromFile } from "../web/unity/loader.js";
@@ -292,4 +295,84 @@ sys.stdout.buffer.write(hdr + c_inner + c_info)
   const m = await pkg.meshes[0].decode();
   assert.equal(m.triCount, 1);
   console.log("PASS loadUnityPackageFromFile end-to-end");
+}
+
+// --- 8. Remaining CPU Texture2D formats (Alpha8, RGB24, ARGB32, BGRA32, RGBA4444, ARGB4444) ---
+{
+  const a8 = decodeTexture2DFromTyped({ m_Name: "a8", m_Width: 1, m_Height: 1, m_TextureFormat: 1, "image data": new Uint8Array([123]) });
+  assert.deepEqual([...a8.rgba], [255, 255, 255, 123]);
+  const rgb24 = decodeTexture2DFromTyped({ m_Name: "rgb", m_Width: 1, m_Height: 1, m_TextureFormat: 3, "image data": new Uint8Array([10, 20, 30]) });
+  assert.deepEqual([...rgb24.rgba], [10, 20, 30, 255]);
+  const argb32 = decodeTexture2DFromTyped({ m_Name: "argb", m_Width: 1, m_Height: 1, m_TextureFormat: 5, "image data": new Uint8Array([99, 10, 20, 30]) });
+  assert.deepEqual([...argb32.rgba], [10, 20, 30, 99]);
+  const bgra32 = decodeTexture2DFromTyped({ m_Name: "bgra", m_Width: 1, m_Height: 1, m_TextureFormat: 14, "image data": new Uint8Array([30, 20, 10, 88]) });
+  assert.deepEqual([...bgra32.rgba], [10, 20, 30, 88]);
+  const rgba4 = decodeTexture2DFromTyped({ m_Name: "r4", m_Width: 1, m_Height: 1, m_TextureFormat: 13, "image data": new Uint8Array([0x0f, 0xf0]) });
+  assert.deepEqual([...rgba4.rgba], [255, 0, 0, 255]);
+  const argb4 = decodeTexture2DFromTyped({ m_Name: "a4", m_Width: 1, m_Height: 1, m_TextureFormat: 2, "image data": new Uint8Array([0x0f, 0xf0]) });
+  assert.deepEqual([...argb4.rgba], [0, 0, 255, 255]);
+  console.log("PASS all remaining Texture2D CPU formats (Alpha8/RGB24/ARGB32/BGRA32/RGBA4444/ARGB4444)");
+}
+
+// --- 9. Scene hierarchy Transform parent->child world matrix reconstruction ---
+{
+  const rootM = composeTrs({ x: 10, y: 0, z: 0 }, { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, { x: 1, y: 1, z: 1 });
+  const childM = composeTrs({ x: 0, y: 3, z: 2 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 1, y: 1, z: 1 });
+  const world = mulMat4(rootM, childM);
+  assert.ok(Math.abs(world[12] - 12) < 1e-4 && Math.abs(world[13] - 3) < 1e-4 && Math.abs(world[14] - 0) < 1e-4);
+
+  const mockSf = {
+    objects: [
+      { pathID: 1n, classID: 1, typeTree: true },
+      { pathID: 2n, classID: 1, typeTree: true },
+      { pathID: 10n, classID: 4, typeTree: true },
+      { pathID: 20n, classID: 4, typeTree: true },
+      { pathID: 30n, classID: 33, typeTree: true },
+    ],
+    readTypedObject: (o) => {
+      if (o.pathID === 1n) return { m_Name: "HouseRoot" };
+      if (o.pathID === 2n) return { m_Name: "FrontDoor" };
+      if (o.pathID === 10n) return { m_GameObject: { m_PathID: 1n }, m_LocalPosition: { x: 10, y: 0, z: 0 }, m_LocalRotation: { x: 0, y: 0, z: 0, w: 1 }, m_LocalScale: { x: 1, y: 1, z: 1 }, m_Father: { m_FileID: 0, m_PathID: 0n } };
+      if (o.pathID === 20n) return { m_GameObject: { m_PathID: 2n }, m_LocalPosition: { x: 0, y: 1, z: 5 }, m_LocalRotation: { x: 0, y: 0, z: 0, w: 1 }, m_LocalScale: { x: 1, y: 1, z: 1 }, m_Father: { m_FileID: 0, m_PathID: 10n } };
+      if (o.pathID === 30n) return { m_GameObject: { m_PathID: 2n }, m_Mesh: { m_FileID: 0, m_PathID: 99n } };
+      return null;
+    },
+  };
+  const nodes = buildSceneHierarchy(mockSf);
+  const doorNode = nodes.find((n) => n.name === "FrontDoor");
+  assert.equal(doorNode.meshPathId, "99");
+  assert.equal(doorNode.worldMatrix[12], 10);
+  assert.equal(doorNode.worldMatrix[13], 1);
+  assert.equal(doorNode.worldMatrix[14], 5);
+  console.log("PASS buildSceneHierarchy parent->child Transform & MeshFilter binding");
+}
+
+// --- 10. Split APK asset (.split0 + .split1) concatenation inside a real ZIP ---
+{
+  const py = `
+import io, struct, sys, zipfile
+inner = sys.stdin.buffer.read()
+mid = len(inner) // 2
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("assets/bin/Data/data.unity3d.split0", inner[:mid])
+    z.writestr("assets/bin/Data/data.unity3d.split1", inner[mid:])
+sys.stdout.buffer.write(buf.getvalue())
+`;
+  const apkBytes = new Uint8Array(execFileSync("python3", ["-c", py], { input: ufsBytes }));
+  const apkBlob = new Blob([apkBytes]);
+  const pkg = await loadUnityPackageFromFile(Object.assign(apkBlob, { name: "split-test.apk" }));
+  assert.equal(pkg.meshes.length, 1);
+  assert.equal(pkg.meshes[0].name, "TestTri");
+  console.log("PASS APK .split0/.split1 asset concatenation in loadUnityPackageFromFile");
+}
+
+// --- 11. Error handling: bad LZ4 offset, encrypted/truncated metadata ---
+{
+  assert.throws(() => decompressLz4Block(new Uint8Array([0x10, 0x41, 0x09, 0x00]), 8));
+  assert.equal(parseIl2CppMetadata(new Uint8Array(32)).valid, false);
+  const badMagic = new Uint8Array(300);
+  badMagic[0] = 0xde; badMagic[1] = 0xad;
+  assert.equal(parseIl2CppMetadata(badMagic).encrypted, true);
+  console.log("PASS defensive error handling (LZ4 overrun + truncated/encrypted metadata)");
 }

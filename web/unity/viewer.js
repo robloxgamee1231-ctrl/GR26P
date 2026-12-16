@@ -305,7 +305,7 @@ async function handleFile(file) {
       `File: ${pkg.fileName} (${(pkg.sizeBytes / 1048576).toFixed(1)} MiB, ${pkg.sourceKind})`,
       `Unity: ${pkg.unityVersion || "?"}  TypeTrees: ${pkg.hasTypeTrees}`,
       `Bundles: ${pkg.bundles.length}  SerializedFiles: ${pkg.serializedFileCount}  Streams: ${pkg.streamCount}`,
-      `Meshes: ${pkg.meshes.length}  Textures: ${pkg.textures.length}  AudioClips: ${pkg.audioClips.length}`,
+      `Meshes: ${pkg.meshes.length}  Textures: ${pkg.textures.length}  AudioClips: ${pkg.audioClips.length}  SceneNodes: ${pkg.sceneNodes.length}`,
       pkg.metadata
         ? (pkg.metadata.encrypted
             ? `IL2CPP metadata: ENCRYPTED (${pkg.metadata.magicHex})`
@@ -314,7 +314,11 @@ async function handleFile(file) {
     ];
     $("summary").textContent = lines.join("\n");
     $("summary").classList.remove("hidden");
-    $("status").textContent = "Loaded locally. Click any Mesh or Texture on the left.";
+    const hasLinkedScene = pkg.sceneNodes.some((n) => n.meshPathId);
+    $("btn-load-scene").disabled = !hasLinkedScene;
+    $("status").textContent = hasLinkedScene
+      ? "Loaded locally. Click Load Scene or any asset on the left."
+      : "Loaded locally. Click any Mesh or Texture on the left.";
     renderList();
   } catch (e) {
     $("status").textContent = `Error: ${e.message || e}`;
@@ -343,6 +347,56 @@ $("btn-wire").addEventListener("click", () => {
   wireframe = !wireframe;
   $("btn-wire").textContent = `Wireframe: ${wireframe ? "ON" : "OFF"}`;
 });
+$("btn-load-scene").addEventListener("click", async () => {
+  if (!pkg) return;
+  const linked = pkg.sceneNodes.filter((n) => n.meshPathId).slice(0, 200);
+  if (!linked.length) return;
+  const meshByKey = new Map(pkg.meshes.map((m) => [`${m.file}#${m.pathId}`, m]));
+  const decodedCache = new Map();
+  const posArr = [], normArr = [], idxArr = [];
+  let vOffset = 0;
+  for (const node of linked) {
+    const key = `${node.file}#${node.meshPathId}`;
+    const entry = meshByKey.get(key);
+    if (!entry) continue;
+    let mesh = decodedCache.get(key);
+    if (mesh === undefined) {
+      mesh = await entry.decode();
+      decodedCache.set(key, mesh);
+    }
+    if (!mesh) continue;
+    const m = node.worldMatrix;
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2];
+      posArr.push(
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+      );
+      const nx = mesh.normals[i], ny = mesh.normals[i + 1], nz = mesh.normals[i + 2];
+      const tx = m[0] * nx + m[4] * ny + m[8] * nz;
+      const ty = m[1] * nx + m[5] * ny + m[9] * nz;
+      const tz = m[2] * nx + m[6] * ny + m[10] * nz;
+      const nl = Math.hypot(tx, ty, tz) || 1;
+      normArr.push(tx / nl, ty / nl, tz / nl);
+    }
+    for (let i = 0; i < mesh.indices.length; i++) idxArr.push(mesh.indices[i] + vOffset);
+    vOffset += mesh.vertexCount;
+  }
+  if (!vOffset) return;
+  $("tex-preview").classList.add("hidden");
+  uploadMesh({
+    name: `${pkg.fileName}_scene`,
+    positions: new Float32Array(posArr),
+    normals: new Float32Array(normArr),
+    uvs: null,
+    indices: new Uint32Array(idxArr),
+    vertexCount: vOffset,
+    triCount: Math.floor(idxArr.length / 3),
+    source: `scene (${linked.length} nodes)`,
+  });
+});
+
 $("btn-export-obj").addEventListener("click", () => {
   if (!activeMesh) return;
   const blob = new Blob([exportMeshToObj(activeMesh)], { type: "text/plain" });

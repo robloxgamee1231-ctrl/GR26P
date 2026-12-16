@@ -219,7 +219,7 @@ export function isWallAt(floor, gx, gz, escapeUnlocked = false) {
 
 // Node key for multi-floor BFS pathfinding: (floor, gx, gz)
 // Stairs allow transitioning smoothly between (0, 4, 7) <-> (0, 4, 6..3) <-> (1, 4, 2).
-export function findPath(startFloor, sx, sz, goalFloor, gx, gz, ignoreDoors = true) {
+export function findPath(startFloor, sx, sz, goalFloor, gx, gz) {
   const sCell = worldToCell(sx, sz);
   const gCell = worldToCell(gx, gz);
   const key = (f, x, z) => `${f},${x},${z}`;

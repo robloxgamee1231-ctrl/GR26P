@@ -166,6 +166,14 @@ jobs:
           cp android-bridge/build/gr26p-bridge.dex.sha256 pages-dist/gr26p-bridge.dex.sha256
           touch pages-dist/.nojekyll
           ls -lh pages-dist/
+      - name: Smoke-test /, /play/, and /unity/ in real headless Google Chrome (WebGL)
+        run: |
+          if CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)" && [[ -n "$CHROME" ]]; then
+            CHROME_BIN="$CHROME" node tests/ci_chrome_smoke.mjs pages-dist
+            echo "::notice::REAL HEADLESS CHROME WEBGL SMOKE TEST PASSED (/, /play/, /unity/)!"
+          else
+            echo "::warning::google-chrome not found on runner; skipping browser WebGL smoke test"
+          fi
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -445,6 +445,61 @@ export function mulMat4(a, b) {
   return out;
 }
 
+// Reconstruct parent->child Transform world matrices and link MeshFilter -> Mesh pathIDs.
+// Works strictly on SerializedFiles that embed TypeTrees (never guesses stripped offsets).
+export function buildSceneHierarchy(sf) {
+  const transforms = new Map();
+  const gameObjects = new Map();
+  const meshFilters = new Map(); // goPathId -> meshPathId (internal fileID=0)
+  for (const obj of sf.objects) {
+    if (!obj.typeTree) continue;
+    if (obj.classID === 4 || obj.classID === 224) {
+      const t = sf.readTypedObject(obj);
+      if (t) transforms.set(obj.pathID.toString(), t);
+    } else if (obj.classID === 1) {
+      const g = sf.readTypedObject(obj);
+      if (g) gameObjects.set(obj.pathID.toString(), g);
+    } else if (obj.classID === 33) {
+      const mf = sf.readTypedObject(obj);
+      const goId = mf?.m_GameObject?.m_PathID;
+      const meshId = mf?.m_Mesh?.m_FileID === 0 ? mf?.m_Mesh?.m_PathID : null;
+      if (goId !== undefined && meshId !== null) {
+        meshFilters.set(goId.toString(), meshId.toString());
+      }
+    }
+  }
+
+  const worldCache = new Map();
+  const resolveWorld = (tid, visiting = new Set()) => {
+    if (worldCache.has(tid)) return worldCache.get(tid);
+    const t = transforms.get(tid);
+    if (!t || visiting.has(tid)) return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    visiting.add(tid);
+    const local = composeTrs(t.m_LocalPosition || {}, t.m_LocalRotation || {}, t.m_LocalScale || { x: 1, y: 1, z: 1 });
+    const father = t.m_Father;
+    const world = father && father.m_FileID === 0 && father.m_PathID && father.m_PathID !== 0n
+      ? mulMat4(resolveWorld(father.m_PathID.toString(), visiting), local)
+      : local;
+    worldCache.set(tid, world);
+    return world;
+  };
+
+  const nodes = [];
+  for (const [tid, t] of transforms.entries()) {
+    const goId = t.m_GameObject?.m_PathID?.toString() || "";
+    const go = gameObjects.get(goId);
+    const worldMatrix = resolveWorld(tid);
+    nodes.push({
+      transformId: tid,
+      gameObjectId: goId,
+      name: go?.m_Name || `Transform_${tid}`,
+      meshPathId: meshFilters.get(goId) || null,
+      worldMatrix,
+    });
+  }
+  return nodes;
+}
+
 // Detect embedded audio format inside AudioClip bytes / .resource slices
 export function sniffAudioMagic(bytes) {
   if (!bytes || bytes.length < 4) return null;

@@ -3,6 +3,7 @@
 
 import { openZipBlob } from "../lib/zip.js";
 import {
+  buildSceneHierarchy,
   decodeMeshFromTyped,
   decodeTexture2DFromTyped,
   sniffAudioMagic,
@@ -137,7 +138,6 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
 
   // Sort smaller metadata/level files first, cap huge data.unity3d gracefully
   candidates.sort((a, b) => a.size - b.size);
-  const loadedNames = new Set();
   for (let i = 0; i < candidates.length; i++) {
     const vf = candidates[i];
     const bn = baseName(vf.path);
@@ -172,14 +172,12 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
           if (looksLikeSerializedFile(bytes)) {
             const sf = parseSerializedFile(bytes);
             serializedFiles.push({ name: `${bn}::${n.path}`, sf });
-            loadedNames.add(n.path);
           }
         }
       } else if (vf.size <= 160_000_000) {
         const bytes = await vf.readBytes();
         if (looksLikeSerializedFile(bytes)) {
           serializedFiles.push({ name: vf.path, sf: parseSerializedFile(bytes) });
-          loadedNames.add(vf.path);
         }
       }
     } catch (e) {
@@ -200,13 +198,19 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
   const meshes = [];
   const textures = [];
   const audioClips = [];
+  const sceneNodes = [];
   const classSummary = {};
   let unityVersion = bundles.find((b) => b.unityVersion)?.unityVersion ||
     serializedFiles.find((s) => s.sf.unityVersion)?.sf.unityVersion || null;
   let hasTypeTrees = false;
 
   for (const { name: sfName, sf } of serializedFiles) {
-    if (sf.enableTypeTree) hasTypeTrees = true;
+    if (sf.enableTypeTree) {
+      hasTypeTrees = true;
+      for (const sn of buildSceneHierarchy(sf)) {
+        sceneNodes.push({ ...sn, file: sfName });
+      }
+    }
     for (const [cls, cnt] of Object.entries(sf.classCounts)) {
       classSummary[cls] = (classSummary[cls] || 0) + cnt;
     }
@@ -215,6 +219,7 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
         const label = tryReadObjectName(sf.readObjectSlice(obj), sf.littleEndian) || `Mesh_${obj.pathID}`;
         meshes.push({
           id: `${sfName}#${obj.pathID}`,
+          pathId: obj.pathID.toString(),
           name: label,
           file: sfName,
           byteSize: obj.byteSize,
@@ -275,6 +280,7 @@ export async function loadUnityPackageFromFile(file, onProgress = () => {}) {
     meshes,
     textures,
     audioClips,
+    sceneNodes,
     metadata,
   };
 }

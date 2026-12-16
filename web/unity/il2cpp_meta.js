@@ -5,14 +5,6 @@
 const utf8 = new TextDecoder("utf-8", { fatal: false });
 const IL2CPP_META_MAGIC = 0xfab11baf;
 
-function readCStringAt(bytes, base, offset) {
-  const start = base + offset;
-  if (start < base || start >= bytes.length) return "";
-  let end = start;
-  while (end < bytes.length && bytes[end] !== 0) end++;
-  return utf8.decode(bytes.subarray(start, end));
-}
-
 export function parseIl2CppMetadata(bytes) {
   if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
   if (bytes.length < 256) {
@@ -100,6 +92,5 @@ export function parseIl2CppMetadata(bytes) {
     literals,
     gameplayHits,
     layoutNote: "String & literal tables parsed directly from verified header offsets 8..32 (no guessed TypeDefinition struct stride).",
-    readStringAt: (off) => readCStringAt(bytes, stringsSec.offset, off),
   };
 }

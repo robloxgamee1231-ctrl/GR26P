@@ -23,7 +23,6 @@ import {
 } from "./world.js";
 
 const PLAYER_RADIUS = 0.34;
-const GRANNY_RADIUS = 0.36;
 
 export class GameEngine {
   constructor(seed = 1071536) {
@@ -80,8 +79,6 @@ export class GameEngine {
       stride: 0,
       seenHideSpot: null,
       dropTrapCooldown: 38,
-      alertRadius: 0,
-      lastNoiseAt: null,
     };
 
     this.events = []; // drained by audio/UI
@@ -129,7 +126,6 @@ export class GameEngine {
       g.path = findPath(g.floor, g.x, g.z, floor, x, z);
       g.repathTimer = 1.0;
       g.searchTimer = 6.0;
-      g.lastNoiseAt = { x, z, source };
     }
   }
 

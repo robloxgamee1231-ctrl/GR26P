@@ -98,14 +98,6 @@ export class EndianReader {
     this.pos += len;
     return out;
   }
-  unityString() {
-    const len = this.i32();
-    if (len < 0 || len > this.remaining) throw new Error(`Invalid Unity string length ${len}`);
-    const s = utf8.decode(this.b.subarray(this.pos, this.pos + len));
-    this.pos += len;
-    this.align(4);
-    return s;
-  }
 }
 
 function readStringFromTable(localBuf, offset) {
@@ -122,7 +114,6 @@ function readStringFromTable(localBuf, offset) {
 function readTypeTreeBlob(r, version) {
   const nodeCount = r.i32();
   const strSize = r.i32();
-  const stride = version >= 19 ? 32 : 24;
   const rawNodes = [];
   for (let i = 0; i < nodeCount; i++) {
     const nodeVersion = r.u16();
