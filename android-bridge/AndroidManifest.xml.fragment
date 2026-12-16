@@ -1,9 +1,0 @@
-<!--
-Reference fragment automatically injected inside <application> by `gr26p patch --bridge-dex ...`.
-Actual android:authorities is set to "<target.package.name>.gr26p.init".
--->
-<provider
-    android:name="com.gr26p.inputbridge.Gr26pInitProvider"
-    android:authorities="REPLACE_WITH_PACKAGE_NAME.gr26p.init"
-    android:exported="false"
-    android:initOrder="100" />
